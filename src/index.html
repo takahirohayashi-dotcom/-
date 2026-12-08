@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>フォーム自動入力ツール</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --sub:#667085; --line:#e3e6ec; --acc:#2f5bea; --ok:#1a7f4b; --warn:#b45309; --bad:#c0362c; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.65 -apple-system,"Hiragino Sans","Yu Gothic",sans-serif; }
+  header { padding:16px 28px; background:var(--card); border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; }
+  header h1 { margin:0; font-size:18px; } header span { color:var(--sub); font-size:13px; }
+  main { max-width:900px; margin:22px auto; padding:0 18px 80px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; }
+  .card > summary, .card h2 { margin:0; font-size:16px; font-weight:600; } .card > summary { cursor:pointer; }
+  .hint { margin:6px 0 12px; color:var(--sub); font-size:13px; }
+  .step { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--acc); color:#fff; font-size:12px; margin-right:8px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:0 14px; } @media (max-width:720px){ .grid{grid-template-columns:1fr 1fr;} }
+  label { display:grid; gap:3px; margin-top:12px; font-size:13px; color:var(--sub); }
+  label.check { display:flex; gap:8px; align-items:flex-start; color:var(--ink); } label.check input { width:auto; margin-top:4px; }
+  input, textarea, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; color:var(--ink); background:#fff; }
+  input:focus, textarea:focus, select:focus { outline:2px solid #c7d4ff; border-color:var(--acc); }
+  textarea { min-height:190px; resize:vertical; } .block { display:block; }
+  button, .btn { white-space:nowrap; font:inherit; padding:9px 18px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; color:var(--ink); text-decoration:none; display:inline-block; }
+  button.primary, .btn.primary { background:var(--acc); border-color:var(--acc); color:#fff; } button.ok { background:var(--ok); border-color:var(--ok); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; } button.sm { padding:3px 10px; font-size:12px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px; } .inline { display:flex; gap:8px; align-items:center; }
+  .msg { font-size:13px; margin-top:8px; } .msg.err { color:var(--bad); } .msg.good { color:var(--ok); }
+  label.chk { display:inline-flex; align-items:center; gap:4px; font-size:12.5px; margin:0 10px 0 0; font-weight:400; } label.chk input { width:auto; }
+  details.sub { margin-top:14px; } details.sub > summary { cursor:pointer; font-weight:600; font-size:13px; }
+  code { background:#eef0f4; border-radius:4px; padding:0 4px; font-size:12px; } kbd { background:#eef0f4; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:12px; }
+  .pv { background:#f8fafc; border:1px dashed var(--line); border-radius:8px; padding:10px 12px; white-space:pre-wrap; font-size:13px; margin-top:10px; }
+  .bm { display:inline-block; padding:10px 18px; border-radius:999px; background:#fff7e6; border:2px dashed #f0a830; color:#7a4a00; font-weight:600; cursor:grab; text-decoration:none; }
+  .steps { margin:10px 0 0; padding-left:20px; color:var(--ink); font-size:14px; } .steps li { margin:4px 0; }
+  .tbl { max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:10px; }
+  .tbl table { width:100%; border-collapse:collapse; font-size:13px; } .tbl th { position:sticky; top:0; background:#f1f3f7; text-align:left; padding:6px 8px; }
+  .tbl td { padding:6px 8px; border-top:1px solid var(--line); vertical-align:middle; } .tbl td.h { color:var(--sub); } .tbl td.n { color:var(--sub); width:36px; }
+  .tbl tr.cur { background:#eef2ff; } .tbl input[type=checkbox] { width:auto; }
+  .st { border-radius:999px; padding:0 8px; font-size:11px; white-space:nowrap; } .st.todo { background:#eef2ff; color:#3446a8; } .st.done { background:#e6f6ec; color:var(--ok); } .st.skip { background:#f1f3f7; color:var(--sub); } .st.bad { background:#fff7ed; color:var(--warn); } .st.none { background:#f1f3f7; color:#98a2b3; }
+  .ctl { position:sticky; bottom:12px; background:var(--card); border:1px solid var(--acc); border-radius:12px; padding:14px 18px; box-shadow:0 8px 28px rgba(47,91,234,.18); }
+  .ctl .big { font-size:16px; font-weight:600; } .ctl .url { font-size:12px; color:var(--sub); word-break:break-all; }
+  .bar { height:6px; background:var(--line); border-radius:99px; overflow:hidden; margin:8px 0; } .bar i { display:block; height:100%; background:var(--acc); width:0; transition:width .3s; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header><h1>フォーム自動入力ツール</h1><span>入力まで自動・送信は自分で確認して押します</span></header>
+<main>
+
+<details class="card" id="setCard" open>
+  <summary><span class="step">1</span>自分の情報とメッセージを設定(初回のみ)</summary>
+  <p class="hint" style="margin-top:10px">設定はこのブラウザ内にだけ保存されます(サーバーには送られません)。</p>
+  <div class="grid" id="senderGrid"></div>
+  <div class="grid" style="grid-template-columns:1fr 1fr">
+    <label>テンプレートを選ぶ<select id="tplSel"></select></label>
+    <label>この内容をテンプレとして保存(名前)
+      <span class="inline"><input id="tplName" placeholder="例: 資料請求用"><button type="button" id="tplSave">保存</button><button type="button" id="tplDel">削除</button></span></label>
+  </div>
+  <label>件名({company}=相手の会社名)<input id="subject"></label>
+  <label><span class="block">本文 — <code>{company}</code>相手の会社名 / <code>{my_company}</code>自社名 / <code>{sei}</code> <code>{mei}</code> <code>{phone}</code> <code>{email}</code> のほか、リストの列名も <code>{列名}</code> で使えます</span>
+    <textarea id="message"></textarea></label>
+  <details class="sub"><summary>詳細設定(通常は触らなくてOK)</summary>
+    <label>問い合わせ種別で優先するキーワード(カンマ区切り・左から優先)<input id="prefer"></label>
+  </details>
+  <details class="sub" id="aiBox"><summary>AI(Gemini)連携(任意・自分の無料キーで使えます)</summary>
+    <p class="hint" style="margin:6px 0">AIが、ルールで分からない入力欄の判断・必須の選択肢の選択・「このリンクは違うかも」の判定・相手に合わせた書き出し文を手伝います。
+      AIに送るのは<b>入力欄の名前・選択肢・相手のページの公開文章だけ</b>で、あなたの名前・メール・電話・本文・リストの内容は送りません。</p>
+    <label>自分の Gemini キー(Google AI Studio で無料発行。「AQ.」や「AIza」で始まるもの)<input id="aiKey" type="password" autocomplete="off" placeholder="AQ.… または AIza…"></label>
+    <div class="hint">キーの発行: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio を開く</a><br>🔒 キーはこのブラウザの中と、作ったブックマークの中にだけ保存されます。<b>請求先(支払い方法)を登録していない無料のキー</b>を使い、<b>ブックマークのURLやキーを人に渡したり画面写真に写したりしないでください。</b>漏れたときは Google AI Studio でそのキーを削除して作り直してください。
+      無料のキーでは、送った内容がGoogleのサービス改善に使われることがあります(そのため公開情報だけを送る作りにしています)。</div>
+    <div class="row" style="margin:8px 0 0"><label class="chk"><input type="checkbox" id="aiClassify"> 入力欄・必須の選択肢をAIで判断</label>
+      <label class="chk"><input type="checkbox" id="aiJudge"> 「このリンクは違うかも」をAIで判断</label>
+      <label class="chk"><input type="checkbox" id="aiIntro"> 本文の <code>{ai_intro}</code> に相手に合わせた1文を入れる</label></div>
+    <p class="hint" id="aiIntroHint" style="margin:4px 0 0"></p>
+    <label>書き出し文の方向性(AIが相手の協賛・イベント・地域活動などを調べて、この方向で1文を作ります)<input id="aiAngle" placeholder="例: イベントへの協賛・タイアップのご提案"></label>
+    <label>調べても使える取り組みが見つからなかったときの書き出し文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>
+    <div class="row" id="aiTestRow" style="margin-top:8px"><a class="bm" id="aiTestLink" href="#" draggable="true">🔑 Gemini接続テスト</a><button id="aiTestCopy" class="sm">ドラッグできないときはURLをコピー</button><button id="aiTest" class="sm" hidden>この画面で接続テスト</button><button id="aiAddIntro" class="sm">本文の先頭に {ai_intro} を追加</button></div>
+    <div class="hint" id="aiTestNote" style="margin-top:4px"></div>
+    <div class="msg" id="aiMsg"></div>
+    <textarea id="aiTestText" hidden readonly rows="3" style="width:100%;margin-top:6px"></textarea>
+    <p class="hint" id="aiSandboxNote" style="margin:6px 0 0">※このツールの画面の中からは、安全のため外部(Google)へ接続できません。キーの確認は上の「🔑 Gemini接続テスト」を、どれかのサイトの上で押して行います。</p>
+    <details class="sub"><summary>詳しい設定・管理者向け(通常は触らなくてOK)</summary>
+      <label>(任意)使うモデル名(空欄でOK。使えないときは自動で別のモデルに切り替えます)<input id="aiModel" placeholder="gemini-3.5-flash-lite"></label>
+      <p class="hint" style="margin:8px 0 4px"><b>会社のサーバー(無料のCloudflare)</b>を管理者が用意すると、次のことができます。社員は下の2つを入れます。<br>
+        ・<b>社内で共有する学習</b>: AIが判断した「入力欄の見出し→種類」を全員で共有し、次からはAIに聞かずに入力します(AIの無料枠の節約にもなります)。保存するのは相手サイトの欄の見出しと種類だけで、入力した内容や個人情報は保存しません。<br>
+        ・キーを社員に渡さずにAIを使う(この場合は上のキー欄を空にします)</p>
+      <label>会社のサーバーのURL<input id="aiUrl" placeholder="https://xxxx.workers.dev"></label>
+      <label>自分用の合言葉(トークン)<input id="aiToken" type="password" autocomplete="off"></label>
+      <div class="row"><button id="aiShowWorker" class="sm">会社のサーバーの作り方とコード(管理者用)</button></div>
+    <div id="aiWorkerBox" hidden>
+      <ol class="steps"><li>Cloudflare(無料)にログイン →「Workers & Pages」→「Worker を作成」</li><li>作成後「コードを編集」で、中身を全部消して、下のコードを貼り付け →「デプロイ」</li>
+        <li>「設定」→「変数とシークレット」に <b>TOKENS</b>(シークレット・<code>田中:合言葉1,佐藤:合言葉2</code> の形で社員ごとに、推測されにくい長い文字列)を追加</li>
+        <li><b>社内で共有する学習</b>を使うとき: 「Workers KV」で保存場所(KVネームスペース)を1つ作り、Workerの「バインディング」に <b>KV</b> という名前で連結</li>
+        <li>キーを社員に渡さずにAIを使うときだけ: <b>GEMINI_API_KEY</b>(シークレット・Geminiのキー)を追加。(任意)<b>DAILY_LIMIT</b> で1人1日の上限、<b>MODEL</b> でモデルを変えられます</li>
+        <li>WorkerのURLと、各社員の合言葉を、この設定の「会社のサーバー」欄に入れてもらう</li></ol>
+      <p class="hint">無料プランの目安: Workerは1日10万回、KVの書き込みは1日1,000回まで(学習の追加は、新しい見出しをAIが判断したときだけ書き込みます)。学習をやり直したいときは、KVの中の <code>mem:v1</code> を消します。</p>
+      <textarea id="aiWorkerCode" readonly style="min-height:160px;font-size:11px"></textarea><div class="row"><button id="aiCopyWorker" class="sm">コードをコピー</button></div>
+    </div>
+    </details>
+  </details>
+  <div class="row"><button class="primary" id="saveBtn">設定を保存</button><button id="previewBtn">本文プレビュー</button></div>
+  <div class="msg" id="setMsg"></div>
+  <div class="pv" id="pv" hidden></div>
+</details>
+
+<section class="card">
+  <h2><span class="step">2</span>ブックマークボタンを作る(初回と、設定を変えたとき)</h2>
+  <p class="hint">下のオレンジのボタンを、ブラウザの<b>ブックマークバーにドラッグ</b>してください(Chrome推奨。バーが出ていなければ <kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>)。あなたの設定が中に埋め込まれます。</p>
+  <div class="row" style="margin-top:6px"><a class="bm" id="bmLink" href="#" draggable="true">📝 フォーム入力</a><button id="bmCopy">ドラッグできないときはURLをコピー</button></div>
+  <div class="msg" id="bmMsg"></div>
+  <textarea id="bmText" readonly hidden style="min-height:80px;font-size:11px"></textarea>
+  <details class="sub"><summary>コピーしたURLでブックマークを作る方法</summary>
+    <ol class="steps"><li>ブックマークバーを右クリック →「ページを追加」(Chrome)</li><li>名前に「フォーム入力」、URLに <b>コピーしたもの</b>を貼り付けて保存</li></ol></details>
+  <p class="hint" style="margin-bottom:0">設定を書き換えたら、ボタンを作り直して(またはブックマークのURLを貼り替えて)ください。</p>
+</section>
+
+<section class="card">
+  <h2><span class="step">3</span>営業リストを読み込む</h2>
+  <p class="hint">CSVファイルを選ぶか、スプレッドシートの内容(コピーしたもの)を貼り付けます。Googleスプレッドシートは「ファイル → ダウンロード → CSV」が確実です。</p>
+  <div class="grid" style="grid-template-columns:1fr 1fr">
+    <label>CSVファイル<input type="file" id="csvFile" accept=".csv,.tsv,.txt"></label>
+    <label>またはスプレッドシートのURL(リンク共有されたもの・取得できない場合あり)<input id="source" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
+  </div>
+  <label>またはここに貼り付け(1行目が見出し。スプレッドシートからコピーしたそのままでOK)<textarea id="paste" style="min-height:70px" placeholder="会社名&#9;問い合わせURL&#10;サンプル商事&#9;https://…"></textarea></label>
+  <div class="row"><button class="primary" id="loadBtn">読み込む</button></div>
+  <div class="msg" id="listMsg"></div>
+  <div id="cols" hidden>
+    <div class="grid" style="grid-template-columns:1fr 1fr">
+      <label>会社名の列<select id="ccol"></select></label><label>問い合わせURLの列<select id="ucol"></select></label>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="sm" id="selUnproc">未処理のみ選択</button><button class="sm" id="selAll">すべて選択</button><button class="sm" id="selNone">解除</button><span class="msg" id="selCount" style="margin:0"></span></div>
+    <div class="tbl" id="tbl"></div>
+  </div>
+</section>
+
+<section class="card" id="runCard" hidden>
+  <h2><span class="step">4</span>順番に開いて入力する</h2>
+  <ol class="steps">
+    <li>下の「▶ 次を開く」(リンク)で営業先のフォームが<b>新しいタブ</b>で開きます</li>
+    <li>そのタブで、ブックマークバーの<b>「📝 フォーム入力」</b>をクリック → 自動入力されます</li>
+    <li>内容を確認して<b>自分で送信</b>。このタブに戻ると「済にして次を開く」が選択されているので <kbd>Enter</kbd> を押す(クリックでも可)</li>
+  </ol>
+  <div class="row"><label class="check" style="margin:0"><span>先頭から何件まで(空=選択した全件。最初は3〜5件がおすすめ)</span><input id="limit" type="number" min="1" placeholder="5" style="width:90px"></label></div>
+  <div class="msg" id="runMsg"></div>
+</section>
+
+<div class="ctl" id="ctl" hidden>
+  <div class="bar"><i id="barFill"></i></div>
+  <div class="big" id="curCompany">-</div><div class="url" id="curUrl"></div>
+  <div class="row" style="margin-top:8px">
+    <a class="btn primary" id="nextLink" target="_blank" rel="noopener noreferrer" hidden>▶ 次を開く</a>
+    <a class="btn ok" id="doneLink" target="_blank" rel="noopener noreferrer" hidden>済にして次を開く</a>
+    <a class="btn" id="skipLink" target="_blank" rel="noopener noreferrer" hidden>スキップして次を開く</a>
+    <a class="btn" id="badLink" target="_blank" rel="noopener noreferrer" hidden>要確認にして次を開く</a>
+    <button class="ok" id="doneEnd" hidden>済にして終了</button>
+    <button id="skipEnd" hidden>スキップして終了</button>
+    <a class="btn" id="reopenLink" target="_blank" rel="noopener noreferrer" hidden>もう一度開く</a>
+    <button id="stopBtn" class="sm" hidden>ここで終了</button>
+    <button id="dlBtn" class="sm">結果ログ(CSV)を保存</button>
+  </div>
+  <textarea id="csvOut" readonly hidden style="min-height:90px;margin-top:8px;font-size:12px"></textarea>
+</div>
+</div>
+</main>
+/*INLINE_SCRIPTS*/
+</body>
+</html>

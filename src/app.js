@@ -1,0 +1,337 @@
+"use strict";
+const FC = FormCore;
+const $ = id => document.getElementById(id);
+const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できない環境でも動作は続ける */ } } };
+const SENDER_FIELDS = [["company", "会社名"], ["department", "部署"], ["position", "役職"], ["website", "自社サイトURL"],
+  ["sei", "姓"], ["mei", "名"], ["kana_sei", "セイ"], ["kana_mei", "メイ"], ["email", "メールアドレス"], ["phone", "電話番号"],
+  ["zip", "郵便番号"], ["prefecture", "都道府県"], ["address", "住所"]];
+const DEFAULT_SETTINGS = {
+  sender: Object.fromEntries(SENDER_FIELDS.map(([k]) => [k, ""])),
+  subject: "{company}様へのご提案のご相談", message: FC.DEFAULT_MESSAGE,
+  inquiry_type_prefer: ["営業", "提案", "協業", "パートナー", "法人", "その他", "other"], templates: [],
+  ai: { url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" },
+};
+const STATUS_LABEL = { done: ["済", "done"], skipped_by_user: ["スキップ", "skip"], needs_check: ["要確認", "bad"] };
+let SETTINGS, TEAM = [], TPL = [], LEADS = { headers: [], rows: [], ccol: "", ucol: "" }, SEL = new Set(), RESULTS = [], RESMAP = new Map(), BM_MIN = "";
+let RUN = null;   // {queue:[rowIdx...], pos, total, current}
+
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const say = (id, t, c) => { const e = $(id); e.textContent = t; e.className = "msg " + (c || ""); };
+
+// ================================================================ 設定 / テンプレ
+function loadSettings() {
+  const s = LS.get("ff_settings", {});
+  SETTINGS = Object.assign({}, DEFAULT_SETTINGS, s); SETTINGS.sender = Object.assign({}, DEFAULT_SETTINGS.sender, s.sender || {});
+}
+function collectSettings() {
+  const s = JSON.parse(JSON.stringify(SETTINGS));
+  document.querySelectorAll("[data-k]").forEach(i => { s.sender[i.dataset.k] = i.value.trim(); });
+  s.subject = $("subject").value.trim(); s.message = $("message").value;
+  s.inquiry_type_prefer = $("prefer").value.replace(/、/g, ",").split(",").map(x => x.trim()).filter(Boolean);
+  s.ai = { angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
+  return s;
+}
+function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
+function renderTpl(sel) {
+  TPL = [...TEAM.map(t => ({ ...t, team: true })), ...(SETTINGS.templates || [])];
+  const opt = (t, i) => `<option value="${i}">${esc(t.name)}</option>`;
+  const team = TPL.map((t, i) => t.team ? opt(t, i) : "").join(""), mine = TPL.map((t, i) => t.team ? "" : opt(t, i)).join("");
+  $("tplSel").innerHTML = '<option value="">(現在の内容のまま)</option>' + (team ? `<optgroup label="会社共通">${team}</optgroup>` : "") + (mine ? `<optgroup label="マイテンプレ">${mine}</optgroup>` : "");
+  if (sel !== undefined) $("tplSel").value = sel;
+}
+function applyTpl() {
+  const i = $("tplSel").value; if (i === "") return; const t = TPL[i];
+  $("subject").value = t.subject; $("message").value = t.message; $("tplName").value = t.team ? "" : t.name;
+  say("setMsg", t.team ? "会社共通テンプレを読み込みました(編集して別名で保存できます)" : "", "good");
+}
+function saveTpl() {
+  const name = $("tplName").value.trim();
+  if (!name) return say("setMsg", "テンプレート名を入力してください", "err");
+  if (TEAM.some(t => t.name === name)) return say("setMsg", "会社共通テンプレと同じ名前は使えません。別の名前で保存してください", "err");
+  SETTINGS = collectSettings();
+  SETTINGS.templates = (SETTINGS.templates || []).filter(t => t.name !== name).concat([{ name, subject: SETTINGS.subject, message: SETTINGS.message }]);
+  LS.set("ff_settings", SETTINGS); refreshBookmarklet(); renderTpl(); $("tplSel").value = String(TPL.findIndex(t => !t.team && t.name === name)); say("setMsg", "テンプレを保存しました", "good");
+}
+function delTpl() {
+  const i = $("tplSel").value;
+  if (i === "" || TPL[i].team) return say("setMsg", "削除できるのはマイテンプレのみです", "err");
+  SETTINGS = collectSettings(); SETTINGS.templates = SETTINGS.templates.filter(t => t.name !== TPL[i].name);
+  LS.set("ff_settings", SETTINGS); renderTpl(); say("setMsg", "削除しました", "good");
+}
+function preview() {
+  saveSettings(false);
+  const v = FC.buildValues(SETTINGS, { _company: "サンプル株式会社" });
+  const p = $("pv"); p.hidden = false; p.textContent = "【件名】" + v.subject + "\n\n" + v.message;
+  const bad = FC.unresolved(v.subject + "\n" + v.message);
+  say("setMsg", bad.length ? "⚠ 未設定の差し込み: " + bad.map(w => "{" + w + "}").join("、") + "(リストの列名と一致する場合のみ実行時に置き換わります)" : "", "err");
+}
+
+// ================================================================ ブックマークレット
+let BM_VER = "";
+function buildBookmarklet() {
+  const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
+  const ai = SETTINGS.ai || {};
+  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  // 会社のサーバー(URL+合言葉)があれば、社内で共有する学習にも使う(自分のキー方式でも)
+  if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.mem = { url: ai.url.replace(/\/+$/, ""), token: ai.token };
+  // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
+  let h = 2166136261; const src = BM_MIN + JSON.stringify(cfg);
+  for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  cfg.v = h.toString(36).slice(-4).toUpperCase(); BM_VER = cfg.v;
+  return "javascript:" + encodeURIComponent(BM_MIN + ";window.__FFB(" + JSON.stringify(cfg) + ");delete window.__FFB;void 0;");
+}
+function refreshBookmarklet() {
+  if (!BM_MIN) return;
+  const href = buildBookmarklet(); $("bmLink").setAttribute("href", href);
+  say("bmMsg", `いまの版: ${BM_VER}(フォームで押したときの通知の最後に出る版と同じなら最新です)`, "");
+}
+
+// ================================================================ リスト
+function saveResults() { LS.set("ff_results", RESULTS); }
+function rebuildResMap() { RESMAP = new Map(); RESULTS.forEach(r => RESMAP.set(r.company + "|" + r.url, r.status)); }
+function addResult(rowIdx, status, note = "") {
+  const i = rowInfo(rowIdx);
+  const rec = { timestamp: new Date().toISOString().slice(0, 19), company: i.company, url: i.url, status, note };
+  RESULTS.push(rec); saveResults(); RESMAP.set(i.company + "|" + i.url, status);
+}
+function rowInfo(n) {
+  const r = LEADS.rows[n], url = FC.cleanUrl(r[LEADS.ucol]), company = LEADS.ccol ? (r[LEADS.ccol] || "").trim() : "";
+  return { n, url, company, status: RESMAP.get(company + "|" + url) };
+}
+function selectDefault(mode) {
+  SEL = new Set();
+  LEADS.rows.forEach((_, n) => { const i = rowInfo(n); if (!i.url) return; if (mode === "all" || (mode === "unproc" && !["done", "skipped_by_user"].includes(i.status))) SEL.add(n); });
+  renderTable();
+}
+function renderTable() {
+  if (!LEADS.rows.length) return;
+  const MAX = 500, rows = [];
+  for (let n = 0; n < Math.min(LEADS.rows.length, MAX); n++) {
+    const i = rowInfo(n); let host = ""; try { host = new URL(i.url).hostname; } catch (_) { /* noop */ }
+    const [lbl, cls] = !i.url ? ["URLなし", "none"] : (STATUS_LABEL[i.status] || ["未", "todo"]);
+    const cur = RUN && !RUN.finished && RUN.idx >= 0 && RUN.queue[RUN.idx] === n;
+    rows.push(`<tr class="${cur ? "cur" : ""}" data-row="${n}"><td><input type="checkbox" data-n="${n}" ${SEL.has(n) ? "checked" : ""} ${i.url ? "" : "disabled"}></td><td class="n">${n + 1}</td><td>${esc(i.company || "(会社名なし)")}</td><td class="h">${esc(host)}</td><td><span class="st ${cls}">${cur ? "対応中" : lbl}</span></td><td>${i.url ? `<a class="btn sm" href="${esc(leadHref(n))}" target="_blank" rel="noopener noreferrer">開く</a>` : ""}</td></tr>`);
+  }
+  $("tbl").innerHTML = `<table><thead><tr><th></th><th>#</th><th>会社名</th><th>サイト</th><th>状態</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table>` +
+    (LEADS.rows.length > MAX ? `<div class="hint" style="padding:8px">先頭${MAX}行のみ表示(${LEADS.rows.length}行中)。それ以降は先頭から件数を指定して順に処理してください。</div>` : "");
+  $("tbl").querySelectorAll("input[data-n]").forEach(cb => { cb.onchange = () => { cb.checked ? SEL.add(+cb.dataset.n) : SEL.delete(+cb.dataset.n); countSel(); }; });
+  countSel();
+}
+function countSel() { $("selCount").textContent = `${SEL.size}件を選択中`; renderCtl(); }
+function fillColSelects(cc, uc) {
+  const opts = sel => LEADS.headers.map(h => `<option ${h === sel ? "selected" : ""}>${esc(h)}</option>`).join("");
+  $("ccol").innerHTML = '<option value="">(なし)</option>' + opts(cc); $("ucol").innerHTML = opts(uc);
+  LEADS.ccol = $("ccol").value; LEADS.ucol = $("ucol").value; $("cols").hidden = false; $("runCard").hidden = false;
+}
+function setLeadsFromText(text) {
+  const { headers, rows } = FC.parseCsv(/\t/.test(text.split("\n")[0]) ? tsvToCsv(text) : text);
+  if (!rows.length) { say("listMsg", "行がありません", "err"); return false; }
+  LEADS = { headers, rows, ccol: "", ucol: "" };
+  fillColSelects(FC.pickCol(headers, FC.COMPANY_COLS), FC.pickCol(headers, FC.URL_COLS));
+  LS.set("ff_leads", LEADS); selectDefault("unproc"); renderCtl();
+  const n = rows.filter((_, i) => rowInfo(i).url).length;
+  say("listMsg", `${rows.length}行を読み込みました(URLが入っている行: ${n}件)` + (LEADS.ucol ? "" : "。URL列を選んでください"), LEADS.ucol ? "good" : "err");
+  return true;
+}
+function tsvToCsv(text) { return text.split(/\r?\n/).map(l => l.split("\t").map(c => '"' + c.replace(/"/g, '""') + '"').join(",")).join("\n"); }
+async function loadList() {
+  say("listMsg", "読み込み中…");
+  try {
+    const file = $("csvFile").files[0], pasted = $("paste").value.trim(), src = $("source").value.trim();
+    if (file) return void setLeadsFromText(FC.decodeBuffer(await file.arrayBuffer()));
+    if (pasted) return void setLeadsFromText(pasted);
+    const m = src.match(/\/spreadsheets\/d\/([\w-]+)/);
+    if (!m) return say("listMsg", "CSVファイルを選ぶか、貼り付けるか、スプレッドシートのURLを入力してください", "err");
+    const g = src.match(/[#&?]gid=(\d+)/);
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?tqx=out:csv&gid=${g ? g[1] : "0"}`);
+    const text = FC.decodeBuffer(await r.arrayBuffer());
+    if (!r.ok || /^\s*<(!doctype|html)/i.test(text)) throw new Error("取得できません");
+    setLeadsFromText(text);
+  } catch (e) { say("listMsg", "スプレッドシートを直接取得できませんでした(共有設定や、ブラウザの制限が原因です)。CSVでダウンロードして選ぶか、セルをコピーして貼り付けてください", "err"); }
+}
+
+// ================================================================ 実行(開く・済・次へ)
+// 新しいタブは window.open ではなく通常のリンク(aタグ)で開く。リンク先は描画時に決めておき、クリック後に再描画する。
+// 相手サイトのスクリプトからも読める場所(URLの#以降)に載せるので、必要最小限だけ渡す:
+// 会社名・元URL・本文/件名の {列名} で実際に使う列だけ。リストの他の列(メモ・担当者・金額など)は渡さない。
+function usedCols() {
+  const txt = (SETTINGS.subject || "") + "\n" + (SETTINGS.message || ""), out = new Set();
+  for (const m of txt.matchAll(/\{([^{}]+)\}/g)) if (LEADS.headers.includes(m[1])) out.add(m[1]);
+  return [...out];
+}
+function payload(n) {
+  const i = rowInfo(n), r = {}; usedCols().forEach(k => { r[k] = LEADS.rows[n][k]; });
+  const obj = { c: i.company, u: i.url, r };
+  return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function leadHref(n) { return rowInfo(n).url.split("#")[0] + "#ff=" + payload(n); }
+function templateError(n) {
+  const i = rowInfo(n), v = FC.buildValues(SETTINGS, Object.assign({}, LEADS.rows[n], { _company: i.company, ai_intro: "" }));
+  const bad = FC.unresolved(v.subject + "\n" + v.message);
+  return bad.length ? "件名・本文に未設定の差し込みがあります: " + bad.map(b => "{" + b + "}").join("、") + "(列名やスペルを確認してください)" : "";
+}
+function computeQueue() {
+  let idx = [...SEL].sort((a, b) => a - b).filter(n => rowInfo(n).url);
+  const limit = $("limit").value ? parseInt($("limit").value, 10) : 0;
+  return limit > 0 ? idx.slice(0, limit) : idx;
+}
+function setLink(el, href) { if (href) { el.setAttribute("href", href); el.hidden = false; } else { el.removeAttribute("href"); el.hidden = true; } }
+function renderCtl(focusPrimary) {
+  const ctl = $("ctl"); ctl.hidden = !LEADS.rows.length;
+  if (ctl.hidden) return;
+  const live = !!(RUN && !RUN.finished), q = live ? RUN.queue : computeQueue(), idx = live ? RUN.idx : -1;
+  const cur = idx >= 0 ? q[idx] : null, tgt = q[idx + 1];
+  $("curCompany").textContent = cur != null ? `${idx + 1} / ${q.length} 件目: ${rowInfo(cur).company || "(会社名なし)"}`
+    : RUN && RUN.finished ? "✓ 完了しました" : q.length ? `選択中 ${q.length} 件 — 準備完了` : "処理する行を選んでください";
+  $("curUrl").textContent = cur != null ? rowInfo(cur).url : "";
+  $("barFill").style.width = (RUN && RUN.finished ? 100 : q.length ? Math.round(((idx + 1) / q.length) * 100) : 0) + "%";
+  setLink($("nextLink"), idx < 0 && tgt != null ? leadHref(tgt) : null);
+  const more = idx >= 0 && tgt != null;
+  ["doneLink", "skipLink", "badLink"].forEach(id => setLink($(id), more ? leadHref(tgt) : null));
+  $("doneEnd").hidden = $("skipEnd").hidden = !(idx >= 0 && tgt == null);
+  setLink($("reopenLink"), cur != null ? leadHref(cur) : null);
+  $("stopBtn").hidden = !live;
+  if (focusPrimary) { const p = more ? $("doneLink") : (!$("doneEnd").hidden ? $("doneEnd") : null); if (p) p.focus(); }   // Enter で次へ進める
+}
+function onLink(kind, ev) {
+  const s = SETTINGS.sender;
+  if (!LEADS.ucol) { ev.preventDefault(); return say("runMsg", "問い合わせURLの列を選んでください", "err"); }
+  if (!RUN || RUN.finished) {
+    if (!s.email || !(s.company || s.sei)) { ev.preventDefault(); return say("runMsg", "先に「1」の設定で会社名・氏名・メールアドレスを入力して保存してください", "err"); }
+    const q = computeQueue(); if (!q.length) { ev.preventDefault(); return say("runMsg", "処理する行が選ばれていません(表のチェックを確認してください)", "err"); }
+    RUN = { queue: q, idx: -1, finished: false };
+  }
+  const tgt = RUN.queue[RUN.idx + 1];
+  if (tgt == null) { ev.preventDefault(); return; }
+  const err = templateError(tgt); if (err) { ev.preventDefault(); return say("runMsg", err, "err"); }
+  say("runMsg", "");
+  if (RUN.idx >= 0) { const st = { done: "done", skip: "skipped_by_user", bad: "needs_check" }[kind]; if (st) addResult(RUN.queue[RUN.idx], st); }
+  RUN.idx += 1;
+  setTimeout(() => { renderTable(); renderCtl(true); }, 0);   // リンク遷移の後に再描画(同期で書き換えると別の行を開いてしまう)
+}
+function endRun(status) { if (!RUN) return; if (RUN.idx >= 0) addResult(RUN.queue[RUN.idx], status); RUN.finished = true; renderTable(); renderCtl(); }
+function stopRun() { RUN = null; renderTable(); renderCtl(); }
+function resultsCsv() {
+  const cols = ["timestamp", "company", "url", "status", "note"], q = v => { let t = String(v ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };   // 表計算ソフトで式として実行されないよう、先頭が = + - @ のものは ' を付ける
+  return "\ufeff" + cols.join(",") + "\n" + RESULTS.map(r => cols.map(c => q(r[c])).join(",")).join("\n");
+}
+async function download() {
+  if (!RESULTS.length) return say("runMsg", "まだ結果がありません", "err");
+  const csv = resultsCsv(), out = $("csvOut"); out.value = csv;
+  let dl = null; try { dl = window.claude && window.claude.use ? await window.claude.use("downloads") : null; } catch (_) { dl = null; }
+  if (dl) { try { await dl.save({ filename: "results.csv", data: csv }); return say("runMsg", "結果ログを保存しました", "good"); } catch (e) { if (e && e.code === "declined") return say("runMsg", "保存をキャンセルしました", ""); } }
+  if (!window.claude) {   // GitHub Pages など普通のページ: ファイルとして保存(Excelで文字化けしないよう BOM を付ける)
+    try {
+      const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" })), a = document.createElement("a");
+      a.href = url; a.download = "results_" + new Date().toISOString().slice(0, 10) + ".csv"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return say("runMsg", "結果ログ(CSV)を保存しました", "good");
+    } catch (_) { /* 下のコピーにする */ }
+  }
+  out.hidden = false; out.select();
+  try { await navigator.clipboard.writeText(csv); say("runMsg", "結果ログ(CSV)をクリップボードにコピーしました。メモ帳やスプレッドシートに貼り付けてください", "good"); }
+  catch (_) { say("runMsg", "下の欄の内容をコピーして、スプレッドシートなどに貼り付けてください", ""); }
+}
+
+// ================================================================ 起動
+// 「Gemini接続テスト」ブックマークの中身(どのサイトの上でも動くよう、外の変数は使わない)
+const GEMINI_TEST = async function (k, ms) {
+  var d = document, b = d.createElement("div");
+  b.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:380px;padding:12px 14px;border-radius:10px;font:14px/1.6 sans-serif;background:#fff;color:#111;border:1px solid #888;box-shadow:0 6px 24px rgba(0,0,0,.25)";
+  b.textContent = "Geminiに接続中…"; d.body.appendChild(b);
+  var msg = "";
+  try {
+    for (var i = 0; i < ms.length; i++) {
+      var r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + ms[i] + ":generateContent", { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": k }, body: JSON.stringify({ contents: [{ parts: [{ text: "「ok」とだけ答えて" }] }], generationConfig: { maxOutputTokens: 2048 } }) });
+      var t = await r.text(), e = "";
+      try { var j = JSON.parse(t); e = j.error ? (j.error.status || "") + " " + (j.error.message || "") : ""; } catch (x) { e = ""; }
+      if (r.ok) { msg = "✓ Geminiに接続できました。キーは有効です(モデル: " + ms[i] + ")"; break; }
+      if (r.status === 404) { msg = "✗ 使えるモデルが見つかりません"; continue; }
+      msg = r.status === 429 ? "✗ 無料枠の上限に達しています(しばらく待ってから)" : (/API[ _]?key|API_KEY|UNAUTHENTICATED|credential/i.test(e) || r.status === 401) ? "✗ キーが正しくないか、使えない状態です" : "✗ エラー(" + r.status + ") " + e.slice(0, 120);
+      break;
+    }
+  } catch (x) { msg = "✗ このサイトの設定で外部への通信が止められています。別のサイトで試してください"; }
+  b.textContent = msg; setTimeout(function () { b.remove(); }, 12000);
+};
+async function init() {
+  loadSettings(); RESULTS = LS.get("ff_results", []); rebuildResMap();
+  TEAM = window.__TEAM || [];
+  BM_MIN = window.__BM_MIN || "";
+  $("senderGrid").innerHTML = SENDER_FIELDS.map(([k, l]) => `<label>${l}<input data-k="${k}"></label>`).join("");
+  document.querySelectorAll("[data-k]").forEach(i => { i.value = SETTINGS.sender[i.dataset.k] || ""; });
+  $("subject").value = SETTINGS.subject; $("message").value = SETTINGS.message; $("prefer").value = SETTINGS.inquiry_type_prefer.join(", ");
+  SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" }, SETTINGS.ai || {});
+  $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
+  $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiModel").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
+  $("aiUrl").value = SETTINGS.ai.url; $("aiToken").value = SETTINGS.ai.token; $("aiClassify").checked = !!SETTINGS.ai.classify; $("aiJudge").checked = !!SETTINGS.ai.judge; $("aiIntro").checked = !!SETTINGS.ai.intro;
+  $("aiWorkerCode").value = window.__WORKER || "";
+  renderTpl(); refreshBookmarklet();
+  if (SETTINGS.sender.email && SETTINGS.sender.sei) $("setCard").open = false;
+  $("tplSel").onchange = applyTpl; $("tplSave").onclick = saveTpl; $("tplDel").onclick = delTpl;
+  $("aiShowWorker").onclick = () => { $("aiWorkerBox").hidden = !$("aiWorkerBox").hidden; };
+  $("aiCopyWorker").onclick = async () => { const t = $("aiWorkerCode"); try { await navigator.clipboard.writeText(t.value); say("aiMsg", "コードをコピーしました", "good"); } catch (_) { t.select(); say("aiMsg", "自動コピーできませんでした。欄を全選択してコピーしてください", ""); } };
+  $("aiAddIntro").onclick = () => { const m = $("message"); if (!/\{ai_intro\}/.test(m.value)) m.value = "{ai_intro}\n\n" + m.value; m.dispatchEvent(new Event("input")); say("aiMsg", "本文の先頭に {ai_intro} を入れました。AIが使えないときは、その行は空になります(保存を押してください)", "good"); };
+  const showTestLink = key => {
+    const ok = /^[\w.~+\/=-]{20,300}$/.test(key); $("aiTestLink").style.opacity = ok ? "1" : ".45"; $("aiTestNote").textContent = ok ? "↑ブックマークバーにドラッグ → どれかのサイト(例: 会社のページ)で押すと、キーが使えるか表示されます" : "↑先に上の「Gemini APIキー」欄にキー(「AQ.」や「AIza」で始まるもの)を入れると使えるようになります"; if (!ok) { $("aiTestLink").setAttribute("href", "#"); return; }
+    const model = ($("aiModel").value || "").replace(/[^\w.-]/g, "");
+    const models = [model || "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-2.5-flash-lite"].filter((m, i, a) => m && a.indexOf(m) === i);
+    const code = "(" + GEMINI_TEST.toString() + ")(" + JSON.stringify(key) + "," + JSON.stringify(models) + ")";
+    $("aiTestLink").setAttribute("href", "javascript:" + encodeURIComponent(code));
+  };
+  $("aiTestLink").onclick = e => { e.preventDefault(); say("aiMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };
+  $("aiTestCopy").onclick = async () => {
+    const href = $("aiTestLink").getAttribute("href"), t = $("aiTestText");
+    if (!href || href === "#") return say("aiMsg", "先にGemini APIキーを入れてください", "err");
+    t.value = href; t.hidden = false;
+    try { await navigator.clipboard.writeText(href); say("aiMsg", "コピーしました。新しいブックマークを作り、URL欄に貼り付けてください(名前は「Gemini接続テスト」など)。そのあと、どれかのサイトでそのブックマークを押してください", "good"); }
+    catch (_) { t.select(); say("aiMsg", "自動コピーできませんでした。下の欄を全選択してコピーし、新しいブックマークのURL欄に貼り付けてください", ""); }
+  };
+  // ドラッグ時に、ツールのページのURLではなく、ブックマーク用のURLそのものを渡す
+  ["bmLink", "aiTestLink"].forEach(id => $(id).addEventListener("dragstart", ev => {
+    const href = $(id).getAttribute("href"); if (!href || href === "#" || !ev.dataTransfer) return;
+    try { ev.dataTransfer.setData("text/uri-list", href); ev.dataTransfer.setData("text/plain", href); ev.dataTransfer.setData("text/x-moz-url", href + "\n" + $(id).textContent.trim()); } catch (_) { /* noop */ }
+  }));
+  const introHint = () => { $("aiIntroHint").textContent = $("aiIntro").checked && !/\{ai_intro\}/.test($("message").value) ? "※書き出し文を使うには、本文に {ai_intro} を入れてください(下の「本文の先頭に {ai_intro} を追加」で入ります)" : ""; };
+  $("aiIntro").addEventListener("change", introHint); $("message").addEventListener("input", introHint); introHint();
+  // claude.ai の中では外部へ接続できないが、GitHub Pages などの普通のページなら、この画面で接続テストできる
+  const inClaude = /claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname) || location.protocol === "file:";
+  if (!inClaude) { $("aiTest").hidden = false; const n = $("aiSandboxNote"); if (n) n.hidden = true; }
+  $("aiKey").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
+  showTestLink(($("aiKey").value || "").replace(/\s+/g, ""));
+  $("aiTest").onclick = async () => {
+    const key = $("aiKey").value.replace(/\s+/g, "");
+    if (key) {
+      try {
+        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + (($("aiModel").value || "").replace(/[^\w.-]/g, "") || "gemini-3.5-flash-lite") + ":generateContent", { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ contents: [{ parts: [{ text: "「ok」とだけ答えて" }] }], generationConfig: { maxOutputTokens: 2048 } }) });
+        return say("aiMsg", r.ok ? "Geminiに接続できました。キーは有効です" : (r.status === 400 || r.status === 403 ? "キーが正しくないか、使えない状態です" : "Geminiがエラーを返しました(" + r.status + ")"), r.ok ? "good" : "err");
+      } catch (_) { showTestLink(key); return say("aiMsg", "このツールの画面からは外部へ通信できないため、ここではテストできません(故障ではありません)。下の「🔑 Gemini接続テスト」をブックマークバーへドラッグして、どれかのサイトで押してください", ""); }
+    }
+    const url = $("aiUrl").value.trim().replace(/\/+$/, ""), tk = $("aiToken").value.trim();
+    if (!/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(url) || !tk) return say("aiMsg", "URL(https://〜)と合言葉を入れてください", "err");
+    try {
+      const r = await fetch(url + "/ping", { method: "POST", headers: { "content-type": "application/json", "x-token": tk }, body: "{}" });
+      if (r.status === 401) return say("aiMsg", "合言葉が違います", "err");
+      if (!r.ok) return say("aiMsg", "サーバーがエラーを返しました(" + r.status + ")。管理者に確認してください", "err");
+      const j = await r.json(); say("aiMsg", "接続できました(" + (j.who || "") + " さん)", "good");
+    } catch (_) { say("aiMsg", "このページからは接続テストできませんでした(ページの設定で外部への通信が止められている場合があります)。保存してブックマークを作り直し、実際のフォームで試してください", ""); }
+  };
+  $("saveBtn").onclick = () => saveSettings(); $("previewBtn").onclick = preview;
+  $("bmLink").onclick = e => { e.preventDefault(); say("bmMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };
+  $("bmCopy").onclick = async () => {
+    const href = $("bmLink").getAttribute("href"), t = $("bmText"); t.value = href; t.hidden = false;
+    try { await navigator.clipboard.writeText(href); say("bmMsg", "コピーしました。ブックマークのURL欄に貼り付けてください", "good"); }
+    catch (_) { t.select(); say("bmMsg", "自動コピーできませんでした。下の欄を全選択してコピー(Ctrl/⌘+C)し、ブックマークのURL欄に貼り付けてください", ""); }
+  };
+  $("loadBtn").onclick = loadList;
+  $("selUnproc").onclick = () => selectDefault("unproc"); $("selAll").onclick = () => selectDefault("all"); $("selNone").onclick = () => { SEL = new Set(); renderTable(); };
+  const colChange = () => { LEADS.ccol = $("ccol").value; LEADS.ucol = $("ucol").value; LS.set("ff_leads", LEADS); selectDefault("unproc"); };
+  $("ccol").onchange = colChange; $("ucol").onchange = colChange;
+  $("nextLink").onclick = e => onLink("next", e); $("doneLink").onclick = e => onLink("done", e); $("skipLink").onclick = e => onLink("skip", e); $("badLink").onclick = e => onLink("bad", e);
+  $("doneEnd").onclick = () => endRun("done"); $("skipEnd").onclick = () => endRun("skipped_by_user"); $("stopBtn").onclick = stopRun; $("dlBtn").onclick = download;
+  $("limit").oninput = () => renderCtl();
+  const leads = LS.get("ff_leads", null);
+  if (leads && leads.rows && leads.rows.length) { LEADS = leads; fillColSelects(LEADS.ccol, LEADS.ucol); LEADS.ccol = $("ccol").value; LEADS.ucol = $("ucol").value; selectDefault("unproc"); say("listMsg", `前回のリスト(${LEADS.rows.length}行)を復元しました`, "good"); }
+  renderCtl();
+}
+init();
