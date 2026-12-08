@@ -28,10 +28,10 @@ function collectSettings() {
   document.querySelectorAll("[data-k]").forEach(i => { s.sender[i.dataset.k] = i.value.trim(); });
   s.subject = $("subject").value.trim(); s.message = $("message").value;
   s.inquiry_type_prefer = $("prefer").value.replace(/、/g, ",").split(",").map(x => x.trim()).filter(Boolean);
-  s.ai = { useHelper: $("aiUseHelper").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
+  s.ai = { angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
   return s;
 }
-function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); refreshHandoff(); if (msg && !$("aiHandoff").hidden && (SETTINGS.ai || {}).key) say("aiMsg", "キーを保存しました。この画面は claude.ai の中なので、続けて「🔑 AIの窓にキーを登録する」を押し、開いた窓で「このキーを保存する」を押してください(このパソコンで1回だけ)", "good"); if (msg) { const sd = SETTINGS.sender || {}, miss = [["メールアドレス", sd.email], ["会社名", sd.company], ["姓", sd.sei], ["名", sd.mei]].filter(x => !String(x[1] || "").trim()).map(x => x[0]); if (miss.length) say("setMsg", "保存しました。ただし、" + miss.join("・") + " が空です。フォームの必須欄が埋まらないので、入れてから保存し直してください", "err"); else if (sd.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sd.email)) say("setMsg", "保存しました。ただし、メールアドレスの形が正しくないようです", "err"); else say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); } }
+function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
 function renderTpl(sel) {
   TPL = [...TEAM.map(t => ({ ...t, team: true })), ...(SETTINGS.templates || [])];
   const opt = (t, i) => `<option value="${i}">${esc(t.name)}</option>`;
@@ -68,42 +68,13 @@ function preview() {
 
 // ================================================================ ブックマークレット
 let BM_VER = "";
-// AIの窓のURL: GitHub Pages などで開いているときは同じ場所の ai.html、claude.ai の中では公開版の ai.html
-function helperUrl() {
-  // 公開版(または手元の確認用サーバー)で開いているときだけ同じ場所の ai.html。それ以外(claude.ai など)は公開版の ai.html。
-  // 末尾の ?v= は AIの窓の版(ブラウザに残った古い版を使わないため)
-  const pub = window.__HELPER_URL || "", v = window.__HELPER_VER ? "?v=" + window.__HELPER_VER : "";
-  let pubOrigin = ""; try { pubOrigin = new URL(pub).origin; } catch (_) { /* noop */ }
-  if (location.origin === pubOrigin || /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { try { return new URL("ai.html", location.href).href + v; } catch (_) { /* noop */ } }
-  return pub ? pub + v : "";
-}
-// AIの窓が別の場所(公開版)にあるとき(claude.ai 版など): キーをAIの窓へ1回だけ受け渡すリンク。
-// キーは URL の # 以降に載せる(サーバーには送られない)。AIの窓は受け取るとすぐ URL から消し、本人が「保存する」を押したときだけ保存する
-function refreshHandoff() {
-  const a = $("aiHandoff"); if (!a) return;
-  const u = helperUrl(), ai = (SETTINGS && SETTINGS.ai) || {};
-  let same = false; try { same = new URL(u).origin === location.origin; } catch (_) { same = true; }
-  const key = /^[\w.~+\/=-]{20,300}$/.test(ai.key || "") ? ai.key : "";
-  const srv = /^https:\/\//.test(ai.url || "") && ai.token ? "&u=" + encodeURIComponent(ai.url) + "&t=" + encodeURIComponent(ai.token) : "";
-  if (ai.useHelper !== true || same || !u || (!key && !srv)) { a.hidden = true; a.setAttribute("href", "#"); return; }
-  a.hidden = false;
-  a.setAttribute("href", u + "#" + (key ? "k=" + encodeURIComponent(key) + (ai.model ? "&m=" + encodeURIComponent(ai.model) : "") : "") + srv);
-}
 function buildBookmarklet() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
-  // AIと学習は「AIの窓」(ツールと同じサイトの ai.html)が受け持つ。ブックマークにはキーも合言葉も入れない
-  const common = { classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
-  const srvOk = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token;
-  if (ai.useHelper === true) {
-    // AIの窓を使う: ブックマークにはキーも合言葉も入れない。押すたびに小さな窓が開く
-    cfg.ai = Object.assign({ helper: helperUrl(), hv: window.__HELPER_VER || "", learn: true }, common);
-  } else if (/^[\w.~+\/=-]{20,300}$/.test(ai.key || "") || srvOk) {
-    // 標準(窓なし): キーはブックマークの中。画面は切り替わらない
-    cfg.ai = Object.assign({}, common);
-    if (/^[\w.~+\/=-]{20,300}$/.test(ai.key || "")) { cfg.ai.key = ai.key; cfg.ai.model = String(ai.model || "").replace(/[^\w.-]/g, ""); }
-    if (srvOk) { cfg.ai.url = String(ai.url).replace(/\/+$/, ""); cfg.ai.token = ai.token; }
-  }
+  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  // 会社のサーバー(URL+合言葉)があれば、社内で共有する学習にも使う(自分のキー方式でも)
+  if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.mem = { url: ai.url.replace(/\/+$/, ""), token: ai.token };
   // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
   let h = 2166136261; const src = BM_MIN + JSON.stringify(cfg);
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -264,6 +235,25 @@ async function download() {
 }
 
 // ================================================================ 起動
+// 「Gemini接続テスト」ブックマークの中身(どのサイトの上でも動くよう、外の変数は使わない)
+const GEMINI_TEST = async function (k, ms) {
+  var d = document, b = d.createElement("div");
+  b.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:380px;padding:12px 14px;border-radius:10px;font:14px/1.6 sans-serif;background:#fff;color:#111;border:1px solid #888;box-shadow:0 6px 24px rgba(0,0,0,.25)";
+  b.textContent = "Geminiに接続中…"; d.body.appendChild(b);
+  var msg = "";
+  try {
+    for (var i = 0; i < ms.length; i++) {
+      var r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + ms[i] + ":generateContent", { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": k }, body: JSON.stringify({ contents: [{ parts: [{ text: "「ok」とだけ答えて" }] }], generationConfig: { maxOutputTokens: 2048 } }) });
+      var t = await r.text(), e = "";
+      try { var j = JSON.parse(t); e = j.error ? (j.error.status || "") + " " + (j.error.message || "") : ""; } catch (x) { e = ""; }
+      if (r.ok) { msg = "✓ Geminiに接続できました。キーは有効です(モデル: " + ms[i] + ")"; break; }
+      if (r.status === 404) { msg = "✗ 使えるモデルが見つかりません"; continue; }
+      msg = r.status === 429 ? "✗ 無料枠の上限に達しています(しばらく待ってから)" : (/API[ _]?key|API_KEY|UNAUTHENTICATED|credential/i.test(e) || r.status === 401) ? "✗ キーが正しくないか、使えない状態です" : "✗ エラー(" + r.status + ") " + e.slice(0, 120);
+      break;
+    }
+  } catch (x) { msg = "✗ このサイトの設定で外部への通信が止められています。別のサイトで試してください"; }
+  b.textContent = msg; setTimeout(function () { b.remove(); }, 12000);
+};
 async function init() {
   loadSettings(); RESULTS = LS.get("ff_results", []); rebuildResMap();
   TEAM = window.__TEAM || [];
@@ -273,7 +263,7 @@ async function init() {
   $("subject").value = SETTINGS.subject; $("message").value = SETTINGS.message; $("prefer").value = SETTINGS.inquiry_type_prefer.join(", ");
   SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" }, SETTINGS.ai || {});
   $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
-  $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiUseHelper").checked = SETTINGS.ai.useHelper === true; 
+  $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiModel").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
   $("aiUrl").value = SETTINGS.ai.url; $("aiToken").value = SETTINGS.ai.token; $("aiClassify").checked = !!SETTINGS.ai.classify; $("aiJudge").checked = !!SETTINGS.ai.judge; $("aiIntro").checked = !!SETTINGS.ai.intro;
   $("aiWorkerCode").value = window.__WORKER || "";
   renderTpl(); refreshBookmarklet();
@@ -282,13 +272,40 @@ async function init() {
   $("aiShowWorker").onclick = () => { $("aiWorkerBox").hidden = !$("aiWorkerBox").hidden; };
   $("aiCopyWorker").onclick = async () => { const t = $("aiWorkerCode"); try { await navigator.clipboard.writeText(t.value); say("aiMsg", "コードをコピーしました", "good"); } catch (_) { t.select(); say("aiMsg", "自動コピーできませんでした。欄を全選択してコピーしてください", ""); } };
   $("aiAddIntro").onclick = () => { const m = $("message"); if (!/\{ai_intro\}/.test(m.value)) m.value = "{ai_intro}\n\n" + m.value; m.dispatchEvent(new Event("input")); say("aiMsg", "本文の先頭に {ai_intro} を入れました。AIが使えないときは、その行は空になります(保存を押してください)", "good"); };
+  const showTestLink = key => {
+    const ok = /^[\w.~+\/=-]{20,300}$/.test(key); $("aiTestLink").style.opacity = ok ? "1" : ".45"; $("aiTestNote").textContent = ok ? "↑ブックマークバーにドラッグ → どれかのサイト(例: 会社のページ)で押すと、キーが使えるか表示されます" : "↑先に上の「Gemini APIキー」欄にキー(「AQ.」や「AIza」で始まるもの)を入れると使えるようになります"; if (!ok) { $("aiTestLink").setAttribute("href", "#"); return; }
+    const model = ($("aiModel").value || "").replace(/[^\w.-]/g, "");
+    const models = [model || "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-2.5-flash-lite"].filter((m, i, a) => m && a.indexOf(m) === i);
+    const code = "(" + GEMINI_TEST.toString() + ")(" + JSON.stringify(key) + "," + JSON.stringify(models) + ")";
+    $("aiTestLink").setAttribute("href", "javascript:" + encodeURIComponent(code));
+  };
+  $("aiTestLink").onclick = e => { e.preventDefault(); say("aiMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };
+  $("aiTestCopy").onclick = async () => {
+    const href = $("aiTestLink").getAttribute("href"), t = $("aiTestText");
+    if (!href || href === "#") return say("aiMsg", "先にGemini APIキーを入れてください", "err");
+    t.value = href; t.hidden = false;
+    try { await navigator.clipboard.writeText(href); say("aiMsg", "コピーしました。新しいブックマークを作り、URL欄に貼り付けてください(名前は「Gemini接続テスト」など)。そのあと、どれかのサイトでそのブックマークを押してください", "good"); }
+    catch (_) { t.select(); say("aiMsg", "自動コピーできませんでした。下の欄を全選択してコピーし、新しいブックマークのURL欄に貼り付けてください", ""); }
+  };
+  // ドラッグ時に、ツールのページのURLではなく、ブックマーク用のURLそのものを渡す
+  ["bmLink", "aiTestLink"].forEach(id => $(id).addEventListener("dragstart", ev => {
+    const href = $(id).getAttribute("href"); if (!href || href === "#" || !ev.dataTransfer) return;
+    try { ev.dataTransfer.setData("text/uri-list", href); ev.dataTransfer.setData("text/plain", href); ev.dataTransfer.setData("text/x-moz-url", href + "\n" + $(id).textContent.trim()); } catch (_) { /* noop */ }
+  }));
+  const introHint = () => { $("aiIntroHint").textContent = $("aiIntro").checked && !/\{ai_intro\}/.test($("message").value) ? "※書き出し文を使うには、本文に {ai_intro} を入れてください(下の「本文の先頭に {ai_intro} を追加」で入ります)" : ""; };
+  $("aiIntro").addEventListener("change", introHint); $("message").addEventListener("input", introHint); introHint();
+  // claude.ai の中では外部へ接続できないが、GitHub Pages などの普通のページなら、この画面で接続テストできる
+  const inClaude = /claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname) || location.protocol === "file:";
+  if (!inClaude) { $("aiTest").hidden = false; const n = $("aiSandboxNote"); if (n) n.hidden = true; }
+  $("aiKey").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
+  showTestLink(($("aiKey").value || "").replace(/\s+/g, ""));
   $("aiTest").onclick = async () => {
     const key = $("aiKey").value.replace(/\s+/g, "");
     if (key) {
       try {
         const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + (($("aiModel").value || "").replace(/[^\w.-]/g, "") || "gemini-3.5-flash-lite") + ":generateContent", { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ contents: [{ parts: [{ text: "「ok」とだけ答えて" }] }], generationConfig: { maxOutputTokens: 2048 } }) });
         return say("aiMsg", r.ok ? "Geminiに接続できました。キーは有効です" : (r.status === 400 || r.status === 403 ? "キーが正しくないか、使えない状態です" : "Geminiがエラーを返しました(" + r.status + ")"), r.ok ? "good" : "err");
-      } catch (_) { return say("aiMsg", "この画面からはGeminiに接続できませんでした。ネットワークを確認するか、「AIの窓を開いて確認」を試してください", "err"); }
+      } catch (_) { showTestLink(key); return say("aiMsg", "このツールの画面からは外部へ通信できないため、ここではテストできません(故障ではありません)。下の「🔑 Gemini接続テスト」をブックマークバーへドラッグして、どれかのサイトで押してください", ""); }
     }
     const url = $("aiUrl").value.trim().replace(/\/+$/, ""), tk = $("aiToken").value.trim();
     if (!/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(url) || !tk) return say("aiMsg", "URL(https://〜)と合言葉を入れてください", "err");
@@ -298,18 +315,6 @@ async function init() {
       if (!r.ok) return say("aiMsg", "サーバーがエラーを返しました(" + r.status + ")。管理者に確認してください", "err");
       const j = await r.json(); say("aiMsg", "接続できました(" + (j.who || "") + " さん)", "good");
     } catch (_) { say("aiMsg", "このページからは接続テストできませんでした(ページの設定で外部への通信が止められている場合があります)。保存してブックマークを作り直し、実際のフォームで試してください", ""); }
-  };
-  // claude.ai の中では外部へ接続できず、キーもAIの窓から読めない。GitHub Pages などの公開版では、この画面で接続テストできる
-  const inClaude = /claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname) || !/^https?:$/.test(location.protocol);
-  $("aiTest").hidden = inClaude; const noteSync = () => { $("aiSandboxNote").hidden = !(inClaude && $("aiUseHelper").checked); }; noteSync(); $("aiUseHelper").addEventListener("change", noteSync);
-  // AIの窓を開いて、キーが使えるかを窓の中で確かめる(キーは窓の中だけで使う)
-  refreshHandoff();
-  $("aiHandoff").addEventListener("click", () => { setTimeout(() => say("aiMsg", "開いたAIの窓で「このキーを保存する」を押してください。窓に「接続できました」と出れば、このパソコンではAIが使えます", "good"), 100); });
-  $("aiOpenHelper").onclick = () => {
-    const u = helperUrl(); if (!u) return say("aiMsg", "AIの窓のURLが分かりません", "err");
-    saveSettings(false);
-    const w = window.open(u + "#check", "ff_ai_helper", "popup,width=380,height=320");
-    say("aiMsg", w ? "AIの窓を開きました。窓の中に「接続できました」と出れば使えます" : "ポップアップが止められました。このページのポップアップを許可してください", w ? "good" : "err");
   };
   // 共用のパソコンを使い終わったときなど: このブラウザに保存した内容をすべて消す(2回押しで確定)
   $("wipeBtn").onclick = () => {

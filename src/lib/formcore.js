@@ -337,6 +337,38 @@
   }
 
   // ---------------------------------------------------------------- Gemini
+  async function llmClassify(fields, cfg, fetchImpl) {
+    const key = cfg.gemini_api_key;
+    if (!key) return {};
+    const items = fields.map(f => ({
+      idx: f.idx, type: f.type, label: (f.label || "").slice(0, 80), near: f.near || "", name: f.name, id: f.id,
+      placeholder: f.placeholder, options: (f.options || []).slice(0, 12).map(o => o.t),
+    }));
+    const prompt =
+      "あなたは日本語/英語のWebフォームの項目判別器です。各入力欄が何の情報を入れるべき欄かを分類してください。\n" +
+      `選べる分類(これ以外は禁止): ${JSON.stringify(KINDS)}\n` +
+      "規則: sei/mei=姓/名の別欄、fullname=氏名1欄、kana_sei/kana_mei/kana=フリガナ、email_confirm=メール確認用、" +
+      "inquiry_type=問い合わせ種別などのセレクト、agree=個人情報/規約への同意チェック、choice=その他のラジオ/チェック、" +
+      "同じラベルの欄が複数並ぶ場合は near(欄の直前テキスト)で姓/名などを区別する。当てはまらない/迷う場合は none。\n" +
+      '出力はJSONのみ: {"<idx>": "<分類>", ...}\n\n' + JSON.stringify(items);
+    try {
+      const model = cfg.gemini_model || "gemini-2.5-flash";
+      const r = await (fetchImpl || fetch)(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json", temperature: 0 } }) });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      const raw = JSON.parse(j.candidates[0].content.parts[0].text);
+      const out = {};
+      for (const [k, v] of Object.entries(raw)) if (KINDS.includes(v)) out[Number(k)] = v;
+      return out;
+    } catch (e) {
+      return { __error: String(e.message || e).slice(0, 80) };
+    }
+  }
+
   return { COMPANY_COLS, URL_COLS, CONTACT_LINK_RE, KINDS, parseCsv, pickCol, decodeBuffer, cleanUrl, sheetCsvUrl,
-    DEFAULT_MESSAGE, render, unresolved, buildValues, classify, looksLikeForm, pickOption, planFill };
+    DEFAULT_MESSAGE, render, unresolved, buildValues, classify, looksLikeForm, pickOption, planFill, llmClassify };
 });

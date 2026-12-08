@@ -18,12 +18,10 @@
 
 ```
 index.html                 公開ページ(build.py が作る。直接編集しない)
-ai.html                    「AIの窓」(build.py が作る)。キーを使うのはこのページだけ
 src/index.html, src/app.js 設定・リスト画面
 src/bookmarklet/engine.js  ブックマークの本体(相手のページで動く)
 src/lib/formcore.js        入力欄の判定と入力計画(画面とブックマークで共用)
-src/lib/aicore.js          AIへの指示と答えの検証(AIの窓とサーバーで共用)
-src/lib/gemini.js, src/helper.js, src/ai.html  「AIの窓」の中身
+src/lib/aicore.js          AIへの指示と答えの検証(ブックマークとサーバーで共用)
 src/team_templates.json    会社共通の本文テンプレ
 worker/worker.src.js       会社のサーバー(Cloudflare Worker)のもと → worker/worker.js
 tests/test_worker.mjs      サーバーのテスト
@@ -51,4 +49,4 @@ node tests/test_worker.mjs
 - 送信ボタンは押さない。CAPTCHA は解かない
 - AIに送るのは、入力欄の見出し・選択肢・相手ページの公開文章だけ(自分の名前・メール・本文・リストの内容は送らない)
 - AIの答えは検証してから使う(ページに無い会社名・事実は使わない)
-- APIキーや合言葉をこのリポジトリに書かない(標準ではブックマークに入る。「AIの窓」を使う設定では窓の中だけ)
+- APIキーや合言葉をこのリポジトリに書かない
