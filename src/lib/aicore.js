@@ -47,7 +47,11 @@ async function intro(call, b) {
     "fact には、使った事実を資料からそのまま抜き出して入れる(40字以内)。kind は使った事実の種類。使える事実が無ければ intro と fact は空文字、kind は none。\n" +
     "<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
   const o = await call(prompt, { type: "OBJECT", properties: { intro: { type: "STRING" }, fact: { type: "STRING" }, kind: { type: "STRING", enum: ["sponsor", "activity", "business", "none"] } }, required: ["intro", "fact", "kind"] });
-  let s = clip(o.intro, 140);
+  let s = clip(o.intro, 400);
+  if (s.length > 140) {   // 長すぎるときは、途中で切らずに「、」の区切りで短くして結ぶ
+    const cut = s.slice(0, 120), k = cut.lastIndexOf("、");
+    s = k >= 40 ? cut.slice(0, k) + "、ご連絡いたしました。" : "";
+  }
   const kind = ["sponsor", "activity", "business"].includes(o.kind) ? o.kind : "none";
   if (/https?:|www\.|@|[\u{1F300}-\u{1FAFF}]|\d{5,}|<|>|\{|\}/u.test(s)) s = "";   // URL・連絡先・数字の羅列・記号など、相手のページから紛れ込んだものは使わない
   // 作り話を防ぐ: AIが「使った」と言う事実が資料に実際にあり、その言葉が文の中に出てくるときだけ使う
@@ -56,7 +60,16 @@ async function intro(call, b) {
   // 事実の言葉(4文字ずつ)の6割以上が資料にあり、文の中にも出てくること(言い回しの小さな違いは許す・資料に無い固有名詞は通さない)
   let inSrc = 0, inBody = 0, n = 0;
   for (let k = 0; k + 4 <= fact.length; k++) { n++; const w = fact.slice(k, k + 4); if (src.indexOf(w) >= 0) inSrc++; if (body.indexOf(w) >= 0) inBody++; }
-  const grounded = n > 0 && inSrc / n >= 0.6 && inBody > 0;
+  // AIが資料を要約・言い換えたときのための2つ目の確認: 固有名詞らしい言葉(「」で囲まれた名前・英数字・カタカナ語)は全部が資料にあり、
+  // 漢字の言葉も8割以上が資料にあり、そのうち1つ以上が文の中に出てくること(資料に無い大会名・数字は通さない)
+  const raw = String(o.fact || ""), terms = [];
+  raw.replace(/[「『"]([^」』"]{2,30})[」』"]/g, (m, q) => { terms.push({ t: norm(q), strict: true }); return m; });
+  raw.replace(/[A-Za-z0-9]{2,}|[ァ-ヶー]{3,}/g, m => { terms.push({ t: norm(m), strict: true }); return m; });
+  raw.replace(/[一-龥々]{2,}/g, m => { terms.push({ t: norm(m), strict: false }); return m; });
+  const strict = terms.filter(x => x.strict && x.t.length >= 2), kanji = terms.filter(x => !x.strict);
+  const kanjiOk = kanji.length ? kanji.filter(x => src.indexOf(x.t) >= 0).length / kanji.length >= 0.8 : true;
+  const termsOk = strict.length > 0 && strict.every(x => src.indexOf(x.t) >= 0) && kanjiOk && terms.some(x => x.t.length >= 2 && body.indexOf(x.t) >= 0);
+  const grounded = (n > 0 && inSrc / n >= 0.6 && inBody > 0) || termsOk;
   if (!grounded) s = "";
   if (s && !/[。！!]$/.test(s)) s += "。";
   return { intro: s, kind: s ? kind : "none", fact: s ? clip(o.fact, 40) : "" };
