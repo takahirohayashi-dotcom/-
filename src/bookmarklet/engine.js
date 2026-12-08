@@ -20,7 +20,6 @@ function readLead() {
 }
 
 function toast(lines, kind) {
-  dropCleanFrame();
   var old = D.getElementById(TOAST_ID); if (old) old.remove();
   var box = D.createElement("div"); box.id = TOAST_ID;
   box.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;" +
@@ -251,81 +250,58 @@ function judgeLink(fields, formFound) {
 }
 
 
-// ---- AI(Gemini)連携: キーは持たない。自分たちの中継サーバーに、必要最小限(欄の見出し・公開ページの文章)だけ送る
-var AI = CFG.ai && ((CFG.ai.url && CFG.ai.token) || CFG.ai.key) ? CFG.ai : null, aiFail = "", aiOk = false;
-// 「自分のキー」方式: このブラウザから直接 Gemini に問い合わせる(キーは Google 以外には送らない)
-// 相手サイトのスクリプトが window.fetch を差し替えて(解析ツール等)、キーや合言葉を含む通信を覗くのを避けるため、
-// 空の枠(iframe)の中の、差し替えられていない fetch を使う。使えないときだけ通常の fetch にする。
-var cleanFrame = null;
-function safeFetch(url, init) {
-  var f = fetch;
-  try {
-    if (!cleanFrame) { cleanFrame = D.createElement("iframe"); cleanFrame.style.cssText = "display:none;width:0;height:0;border:0;position:absolute"; cleanFrame.setAttribute("aria-hidden", "true"); D.documentElement.appendChild(cleanFrame); }
-    if (cleanFrame.contentWindow && cleanFrame.contentWindow.fetch) f = cleanFrame.contentWindow.fetch.bind(cleanFrame.contentWindow);
-  } catch (err) { f = fetch; }
-  return f(url, init);
+// ---- AI(Gemini)連携: 「AIの窓」(ツールと同じサイトの ai.html)に頼む。
+// Geminiのキー・会社のサーバーの合言葉はブックマークにも相手のページにも入れない。相手のページに渡るのはAIの答えだけ
+var AI = CFG.ai && /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:\/]/.test(CFG.ai.helper || "") ? CFG.ai : null, aiFail = "", aiOk = false;
+var HELPER = null, helperReady = null, helperSeq = 0, helperWait = {};
+function helperOrigin() { try { return new URL(AI.helper).origin; } catch (err) { return ""; } }
+// ブックマークを押した瞬間にだけ新しい窓を開ける(ブラウザの決まり)ので、最初に呼ぶ
+function openHelper() {
+  if (!AI || location.origin === helperOrigin() || /(^|\.)(claude\.ai|claudeusercontent\.com)$/i.test(location.hostname)) return;
+  var w = null;
+  try { w = window.open("", "ff_ai_helper", "popup,width=380,height=320,left=" + Math.max(0, (screen.availWidth || 1200) - 400) + ",top=60"); } catch (err) { w = null; }
+  if (!w) { aiFail = "AIの窓を開けませんでした(このサイトでポップアップを許可してください)"; return; }
+  var fresh = false; try { fresh = !w.location.href || w.location.href === "about:blank"; } catch (err) { fresh = false; }   // すでに開いているAIの窓(別サイト)なら、読み込み直さずに使う
+  if (fresh) { try { w.location.replace(AI.helper); } catch (err) { /* noop */ } }
+  HELPER = w;
+  var org = helperOrigin();
+  window.addEventListener("message", function (ev) {
+    if (ev.origin !== org || ev.source !== HELPER || !ev.data || typeof ev.data !== "object") return;
+    if (ev.data.t === "ff-ready" && helperReady && helperReady.resolve) helperReady.resolve(true);
+    if (ev.data.t === "ff-res" && helperWait[ev.data.id]) { helperWait[ev.data.id](ev.data); delete helperWait[ev.data.id]; }
+  });
+  helperReady = {};
+  helperReady.p = new Promise(function (res) {
+    helperReady.resolve = res;
+    var n = 0, iv = setInterval(function () {   // 準備できるまで「こんにちは」を送る(すでに開いている窓は、これで返事をする)
+      if (++n > 40) { clearInterval(iv); res(false); return; }
+      try { HELPER.postMessage({ t: "ff-hello" }, org); } catch (err) { /* 読み込み中 */ }
+    }, 250);
+    helperReady.p_then = function () { clearInterval(iv); };
+  });
+  helperReady.p.then(function () { if (helperReady.p_then) helperReady.p_then(); });
 }
-function dropCleanFrame() { try { if (cleanFrame) { cleanFrame.remove(); cleanFrame = null; } } catch (err) {} }
-var MODELS = null;
-// Geminiのエラー内容から、利用者に分かる理由を作る(キーの問題か、モデルの問題か、上限か)
-function geminiReason(status, msg) {
-  msg = String(msg || "");
-  if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) return "Geminiの無料枠の上限に達しました(しばらく待つか、翌日に再度お試しください)";
-  if (/API[ _]?key|API_KEY|credential|UNAUTHENTICATED|unregistered callers/i.test(msg) || status === 401) return "Geminiのキーが正しくないか、使えない状態です";
-  if (status === 404 || /models\/\S+ is not|model\S* (is )?not (found|supported|available)|not found for API version|no access to model/i.test(msg)) return "Geminiのモデル名が使えません";
-  if (status === 403) return "このキーではGeminiを使う権限がありません(Google AI Studio でキーを作り直してください)";
-  if (status >= 500) return "Geminiが混み合っています(少し待って再度お試しください)";
-  return "Geminiがエラーを返しました(" + status + (msg ? ": " + msg.slice(0, 60) : "") + ")";
-}
-// 応答の文章からJSONを取り出す(考えた過程の部分は使わない・```json の囲みにも対応)
-function geminiJSON(d) {
-  var c = d && d.candidates && d.candidates[0], parts = (c && c.content && c.content.parts) || [];
-  var t = parts.filter(function (p) { return p && typeof p.text === "string" && !p.thought; }).map(function (p) { return p.text; }).join("");
-  t = t.replace(/^\s*```(?:json)?/i, "").replace(/```\s*$/, "");
-  var a = t.indexOf("{"), b = t.lastIndexOf("}");
-  if (a < 0 || b < a) throw new Error(c && c.finishReason ? "empty:" + c.finishReason : "empty");
-  return JSON.parse(t.slice(a, b + 1));
-}
-function geminiDirect(prompt, schema) {
-  if (!MODELS) MODELS = [AI.model || "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"].filter(function (m, i, a) { return m && a.indexOf(m) === i; });
-  return geminiOne(prompt, schema, MODELS[0]).catch(function (e) {
-    if (aiFail && /モデル名/.test(aiFail) && MODELS.length > 1) { MODELS.shift(); aiFail = ""; return geminiDirect(prompt, schema); }
-    throw e;
+function helperCall(fn, body, ms) {
+  if (!AI || !HELPER) return Promise.resolve(null);
+  return helperReady.p.then(function (ok) {
+    if (!ok) { aiFail = aiFail || "AIの窓から返事がありません(ポップアップの許可や、AIの窓が開いているかを確認してください)"; return null; }
+    return new Promise(function (res) {
+      var id = "r" + (++helperSeq) + "_" + Math.random().toString(36).slice(2), tm = setTimeout(function () { delete helperWait[id]; aiFail = aiFail || "AIの返事が遅すぎました"; res(null); }, ms || 45000);
+      helperWait[id] = function (d) { clearTimeout(tm); if (d.ok) { if (fn !== "memory" && fn !== "learn") aiOk = true; res(d.data); } else { if (fn !== "memory" && fn !== "learn") aiFail = d.err || "AIがエラーを返しました"; res(null); } };
+      try { HELPER.postMessage({ t: "ff-req", id: id, fn: fn, body: body || {} }, helperOrigin()); } catch (err) { clearTimeout(tm); aiFail = "AIの窓が閉じられました"; res(null); }
+    });
   });
 }
-function geminiOne(prompt, schema, model) {
-  // 新しいモデルは答える前に「考える」ため、その分も出力の上限に数えられる。上限を小さくすると答えが空になるので余裕を持たせる
-  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 30000);
-  return safeFetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
-    method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-goog-api-key": AI.key },
-    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 8192 } })
-  }).then(function (r) {
-    clearTimeout(tm);
-    if (!r.ok) return r.text().then(function (tx) { var m = ""; try { var j = JSON.parse(tx); m = (j.error && (j.error.message + " " + (j.error.status || ""))) || ""; } catch (err) { m = ""; } aiFail = geminiReason(r.status, m); throw new Error("g"); });
-    return r.json();
-  }).then(function (d) {
-    var out; try { out = geminiJSON(d); } catch (err) { aiFail = "Geminiの返事を読み取れませんでした(" + String(err.message || "").slice(0, 30) + ")"; throw err; }
-    aiOk = true; return out;
-  }).catch(function (e) { clearTimeout(tm); if (!aiFail) aiFail = e && e.name === "AbortError" ? "Geminiの返事が遅すぎました" : "Geminiに接続できませんでした(このサイトの設定で通信が止められている可能性があります)"; throw e; });
-}
-// AIが使えるかだけを確かめる(ページの内容は何も送らない。新形式のキーは一覧の取得を許されないことがあるため、短い質問で確かめる)
-function aiPing() {
-  if (!AI) return Promise.resolve("");
-  if (AI.key) return geminiDirect("「ok」とだけ答えてください。", { type: "OBJECT", properties: { ok: { type: "STRING" } }, required: ["ok"] })
-    .then(function () { return ""; }, function () { return aiFail || "Geminiに接続できませんでした"; });
-  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 8000);
-  return safeFetch(String(AI.url).replace(/\/+$/, "") + "/ping", { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-token": AI.token }, body: "{}" })
-    .then(function (r) { clearTimeout(tm); if (r.ok) { aiOk = true; return ""; } return r.status === 401 ? "合言葉(トークン)が違います" : r.status === 429 ? "1日の上限に達しました" : "AIがエラーを返しました(" + r.status + ")"; })
-    .catch(function () { clearTimeout(tm); return "このサイトは外部への通信を止めているため、ここではAIを使えません(ほかのサイトでは使えます)"; });
-}
+function aiCall(path, body) { return AI ? helperCall(path.replace("/", ""), body) : Promise.resolve(null); }
+function aiPing() { return helperCall("ping", {}, 40000).then(function (r) { return r && r.ok ? "" : (aiFail || "AIに接続できませんでした"); }); }
 async function aiStatusLine() {
-  if (!AI) return "AI: 使っていません(設定画面でGeminiのキーを入れ、保存してからブックマークを作り直すと使えます)";
-  if (aiOk) return "AI: ✓ 動いています(" + (AI.key ? "Gemini" : "中継サーバー") + ")";
+  if (!AI) return "AI: 使っていません(設定画面でGeminiのキーを入れて保存し、ブックマークを作り直すと使えます)";
+  if (aiOk) return "AI: ✓ 動いています(AIの窓)";
   var why = aiFail || await aiPing();
   return aiOk ? "AI: ✓ 接続できています(今回はAIの出番がありませんでした)" : "AI: ✗ " + why;
 }
 // ---- 社内で共有する学習(会社のサーバー)。送るのは入力欄の見出しと種類だけ
-var MEM = CFG.mem && CFG.mem.url && CFG.mem.token ? CFG.mem : null;
+var MEM = AI && AI.learn !== false ? AI : null;   // 学習の記憶もAIの窓が持つ(このブラウザ+会社のサーバー)
 function memSig(f) {
   var t = f.type === "select" ? "s" : f.type === "textarea" ? "m" : "t";
   var lb = String(f.label || "").replace(/必須|任意|[※＊*◆■●・:：()（）\[\]「」\s]/g, "").toLowerCase().slice(0, 50);
@@ -333,15 +309,10 @@ function memSig(f) {
   var nm = String(f.name || f.id || "").toLowerCase().replace(/\[\]$|[0-9]+/g, "").slice(0, 40), ph = String(f.placeholder || "").replace(/\s/g, "").slice(0, 30);
   return nm.length >= 2 || ph.length >= 2 ? t + "|n:" + nm + "|p:" + ph : "";
 }
-function memPost(path, body) {
-  if (!MEM) return Promise.resolve(null);
-  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 5000);
-  return safeFetch(String(MEM.url).replace(/\/+$/, "") + path, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-token": MEM.token }, body: JSON.stringify(body) })
-    .then(function (r) { clearTimeout(tm); if (!r.ok) { memFail = r.status === 401 ? "学習サーバーの合言葉が違います" : r.status === 501 ? "学習サーバーに保存場所(KV)がつながっていません" : "学習サーバーがエラーを返しました(" + r.status + ")"; return null; } return r.json(); })
-    .catch(function () { clearTimeout(tm); memFail = "学習サーバーに接続できませんでした"; return null; });
-}
 var memFail = "";
+function memPost(path, body) { return helperCall(path.replace("/", ""), body, 15000); }
 function memLoad() { return memPost("/memory", {}).then(function (j) { return (j && j.mem && typeof j.mem === "object") ? j.mem : {}; }); }
+function hashStr(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
 function fieldForAI(f) { return { i: f.idx, type: f.type, label: f.label, name: f.name, placeholder: f.placeholder, options: (f.options || []).slice(0, 12).map(function (o) { return o.t; }) }; }
 // 相手の会社名の手がかり(サイト名・著作権表記・タイトル・見出し)
 function companyHints() {
@@ -359,14 +330,6 @@ function namedOnPage(name, g) {
   var core = function (s) { return String(s || "").toLowerCase().replace(/株式会社|有限会社|合同会社|一般社団法人|公益財団法人|学校法人|\(株\)|（株）|inc\.?|co\.,?\s*ltd\.?|corporation|corp\.?|ltd\.?|[\s,.・]/g, ""); };
   var c = core(name); if (c.length < 2) return false;
   return core([g.title, g.site_name, g.copyright, g.h1, (D.body && D.body.innerText || "").slice(0, 20000)].join(" ")).indexOf(c) >= 0;
-}
-function aiCall(path, body) {
-  if (!AI) return Promise.resolve(null);
-  if (AI.key) { var f = AICORE[path.replace("/", "")]; return f ? f(geminiDirect, body).catch(function () { return null; }) : Promise.resolve(null); }
-  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 8000);
-  return safeFetch(String(AI.url).replace(/\/+$/, "") + path, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-token": AI.token }, body: JSON.stringify(body) })
-    .then(function (r) { clearTimeout(tm); if (r.status === 401) { aiFail = "AIの合言葉(トークン)が違います"; return null; } if (r.status === 429) { aiFail = "AIの1日の上限に達しました"; return null; } if (!r.ok) { aiFail = "AIが応答しませんでした"; return null; } aiOk = true; return r.json(); })
-    .catch(function () { clearTimeout(tm); aiFail = "AIに接続できませんでした(このサイトの設定で通信が止められている可能性があります)"; return null; });
 }
 function bodyText() { var c = D.body ? D.body.cloneNode(true) : null; if (!c) return ""; var tt = c.querySelector("#" + TOAST_ID); if (tt) tt.remove(); c.querySelectorAll("script,style,noscript").forEach(function (x) { x.remove(); }); return (c.textContent || "").replace(/\s+/g, " ").slice(0, 2500); }
 function pageDigest(doc) {
@@ -450,12 +413,24 @@ async function companyFacts(onProgress) {
   await round(7, true);    // 1回目: ニュース一覧・CSR・協賛ページなど(この中の「協賛」などの記事リンクも拾う)
   await round(6, true);    // 2回目: 協賛・スポンサーの記事そのもの
   var sp = [], ac = [], dup = {};
-  docs.forEach(function (d) {
-    docText(d).split(/\n|。/).forEach(function (line) {
+  function take(text) {
+    String(text || "").split(/\n|。/).forEach(function (line) {
       var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1;
       if (SPONSOR_RE.test(l)) sp.push(l); else if (ACT_RE.test(l)) ac.push(l);
     });
-  });
+  }
+  docs.forEach(function (d) { take(docText(d)); });
+  // ページの中身を画面で組み立てるサイト(WordPress など)は、記事のデータ(REST API)や更新情報(RSS)からも探す
+  if (sp.length < 3) {
+    var strip = function (h) { var d = new DOMParser().parseFromString("<div>" + String(h || "") + "</div>", "text/html"); return (d.body.textContent || "").replace(/\s+/g, " ").trim(); };
+    var extra = await Promise.all(["協賛", "スポンサー", "パートナー"].map(function (q) { return fetchText(location.origin + "/wp-json/wp/v2/posts?per_page=20&_fields=title,excerpt&search=" + encodeURIComponent(q), 5000); })
+      .concat([fetchText(location.origin + "/feed/", 5000)]));
+    extra.forEach(function (r) {
+      if (!r || !r.t) return; pages++;
+      if (/json/i.test(r.ct) || /^\s*\[/.test(r.t)) { try { JSON.parse(r.t).slice(0, 20).forEach(function (po) { take(strip(po.title && po.title.rendered) + "\n" + strip(po.excerpt && po.excerpt.rendered)); }); } catch (err) { /* noop */ } }
+      else if (/<rss|<feed/i.test(r.t)) { r.t.replace(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/gi, function (m, t1) { take(strip(t1)); return m; }); r.t.replace(/<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/gi, function (m, t2) { take(strip(t2).slice(0, 300)); return m; }); }
+    });
+  }
   var dg = pageDigest(home || D);
   return { title: dg.title, text: dg.text, facts: sp.slice(0, 20).concat(ac.slice(0, 30 - Math.min(sp.length, 20))), pages: pages + 1, sponsorHits: sp.length };
 }
@@ -464,7 +439,7 @@ async function researchIntro(company) {
   toast(["相手の会社の取り組み(協賛・イベントなど)を調べています…"], "ok");
   var cf = await companyFacts(function (n) { toast(["相手の会社の取り組み(協賛・イベントなど)を調べています…(" + n + "ページ目まで)"], "ok"); });
   var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "" });
-  return { intro: ir && ir.intro || "", kind: ir && ir.kind || "none", fact: ir && ir.fact || "", ok: !!ir, pages: cf.pages };
+  return { intro: ir && ir.intro || "", kind: ir && ir.kind || "none", fact: ir && ir.fact || "", ok: !!ir, pages: cf.pages, hits: cf.sponsorHits };
 }
 function homeDigest() {   // 相手サイトのトップページ(同じサイト内なので取得できる)から、会社の説明を読む
   var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 5000);
@@ -474,6 +449,7 @@ function homeDigest() {   // 相手サイトのトップページ(同じサイ�
 }
 
 // ---- 実行
+openHelper();   // 最初に(ブックマークを押した瞬間のうちに)AIの窓を用意する
 var lead = readLead(), company = "", row = {};
 if (lead) { company = lead.c || ""; row = lead.r || {}; }
 
@@ -486,7 +462,7 @@ docs.forEach(function (d) {
 });
 var preKinds = {}, aiForm = false;
 if (!best || !FC.looksLikeForm(best.fields)) {
-  if (/(^|\.)(claude\.ai|claudeusercontent\.com|anthropic\.com)$/i.test(location.hostname)) return toast(["ここはツールの画面です", "このボタンは、相手の会社の問い合わせフォームのページを開いてから押してください", AI ? "このブックマークにはAI(" + (AI.key ? "Geminiのキー" : "中継サーバー") + ")の設定が入っています" : "このブックマークにはAIの設定が入っていません(キーを入れて保存し、ブックマークを作り直してください)"], "warn");
+  if (/(^|\.)(claude\.ai|claudeusercontent\.com|anthropic\.com)$/i.test(location.hostname) || (AI && location.origin === helperOrigin())) return toast(["ここはツールの画面です", "このボタンは、相手の会社の問い合わせフォームのページを開いてから押してください", AI ? "このブックマークはAIを使う設定になっています(キーはブックマークに入っていません)" : "このブックマークはAIを使わない設定です(キーを入れて保存し、ブックマークを作り直すと使えます)"], "warn");
   // ツールのルールではフォームと判断できなくても、AIが「名前・メール・本文などの入力欄がある」と判断したら入力する
   if (best && best.fields.length && AI && AI.classify) {
     var cand = best.fields.filter(function (f) { return f.type !== "checkbox" && f.type !== "radio" && !f.value; }).slice(0, 40);
@@ -548,7 +524,7 @@ var introText = "";
 if (AI && AI.intro && usesIntro) {
   var rI = lead && lead.i ? { intro: lead.i, kind: lead.k || "none", fact: lead.f || "", ok: true, pages: lead.p || 0, carried: true } : await researchIntro(company);
   if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + (rI.carried ? "元のサイトで調べた内容・" : "") + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
-  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)から、書き出し文に使える具体的な取り組みが見つかりませんでした" + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)を調べましたが、書き出し文に使える具体的な取り組みが" + (rI.hits ? "見つかったものの、文にできませんでした(協賛などの記述 " + rI.hits + "件)" : "見つかりませんでした") + (introText ? "。用意した書き出し文を入れました" : "。{ai_intro} は空になります")); }
 }
 if (companyNote) aiNotes.push(companyNote);
 var lv = Object.assign({}, row, { _company: company, ai_intro: introText });
@@ -561,10 +537,44 @@ var aiKinds = Object.assign({}, preKinds);
 var unk = best.fields.filter(function (f) { var k = FC.classify(f); return !Object.prototype.hasOwnProperty.call(preKinds, f.idx) && (!k || k === "none") && f.type !== "checkbox" && f.type !== "radio" && !f.value; });
 var sigCount = {}; best.fields.forEach(function (f) { var s = memSig(f); if (s) sigCount[s] = (sigCount[s] || 0) + 1; });
 var uniqSig = function (f) { var s = memSig(f); return s && sigCount[s] === 1 ? s : ""; };   // 同じ見出しの欄が複数ある(姓・名など)ものは記憶しない・使わない
-if (MEM && unk.length) {
+var here0 = location.href.split("#")[0];
+// ---- ミスの学習: 入力したあとに人が直してから、もう一度ブックマークを押すと、直し方を覚える(覚えるのは欄の見出しと種類だけ。値は覚えない)
+var prev = window.__ffFilled;
+if (MEM && prev && prev.url === here0) {
+  var vmap = [["fullname", values.fullname], ["sei", values.sei], ["mei", values.mei], ["kana", values.kana], ["kana_sei", values.kana_sei], ["kana_mei", values.kana_mei],
+    ["email", values.email], ["company", values.company], ["department", values.department], ["position", values.position], ["phone", values.phone], ["zip", values.zip],
+    ["prefecture", values.prefecture], ["address", values.address], ["address", values.address_nobld], ["address", (values.city || "") + (values.street || "")], ["address", values.street], ["city", values.city],
+    ["building", values.building], ["website", values.website], ["subject", values.subject]];
+  var normV = function (v) { return String(v || "").replace(/[\s　\-－ー‐−]/g, "").toLowerCase(); };
+  var kindOfValue = function (v) { var n = normV(v); if (n.length < 2) return ""; for (var q = 0; q < vmap.length; q++) if (vmap[q][1] && normV(vmap[q][1]) === n) return vmap[q][0]; return ""; };
+  var fixes = [];
+  best.fields.forEach(function (f) {
+    if (f.type === "checkbox" || f.type === "radio" || f.type === "select") return;
+    var s = uniqSig(f), el = best.doc.querySelector('[data-aff="' + f.idx + '"]'); if (!s || !el) return;
+    var cur = String(el.value || "").trim(), pv = prev.items[f.idx];
+    if (pv) {
+      if (hashStr(cur) === pv.h) return;   // 直していない
+      if (!cur) fixes.push({ s: s, k: "none" });   // 入れた値を消した → この欄には入れない
+      else { var k1 = kindOfValue(cur); if (k1 && k1 !== pv.k) fixes.push({ s: s, k: k1 }); }   // 別の自社情報に入れ替えた
+    } else if (cur && !prev.pre[f.idx]) { var k2 = kindOfValue(cur); if (k2) fixes.push({ s: s, k: k2 }); }   // 入っていなかった欄に、人が自社情報を入れた
+  });
+  if (fixes.length) {
+    var lr0 = await memPost("/learn", { items: fixes, fix: true }); delete window.__ffFilled;
+    var names = { none: "入れない", fullname: "氏名", sei: "姓", mei: "名", kana: "フリガナ", kana_sei: "セイ", kana_mei: "メイ", email: "メール", company: "会社名", department: "部署", position: "役職", phone: "電話", zip: "郵便番号", prefecture: "都道府県", address: "住所", city: "市区町村", building: "建物名", website: "URL", subject: "件名" };
+    return toast([lr0 ? "✓ 直した内容を学習しました(" + fixes.length + "件)" : "直した内容を学習できませんでした(" + (aiFail || "AIの窓に接続できません") + ")"].concat(fixes.slice(0, 6).map(function (x) { return "・「" + x.s.replace(/^[tsm]\|(n:)?/, "").slice(0, 20) + "」→ " + (names[x.k] || x.k); })).concat(["次から、同じ見出しの欄にはこの内容で入力します(入力し直すときはページを読み込み直してから押してください)"]), lr0 ? "ok" : "warn");
+  }
+}
+// 学習した記憶(このブラウザで直した内容+社内の学習)は、ルールの判断より優先する
+if (MEM) {
   var mem = await memLoad(), nMem = 0;
-  unk = unk.filter(function (f) { var s = uniqSig(f); if (s && mem[s]) { if (mem[s] !== "none") aiKinds[f.idx] = mem[s]; nMem++; return false; } return true; });
-  if (nMem) aiNotes.push("社内の学習から判断した欄: " + nMem + "件");
+  best.fields.forEach(function (f) {
+    if (f.type === "checkbox" || f.type === "radio" || Object.prototype.hasOwnProperty.call(preKinds, f.idx)) return;
+    var s = uniqSig(f); if (!s || !mem[s] || FC.KINDS.indexOf(mem[s]) < 0) return;
+    if ((FC.classify(f) || "none") !== mem[s]) nMem++;
+    aiKinds[f.idx] = mem[s];
+  });
+  unk = unk.filter(function (f) { return !Object.prototype.hasOwnProperty.call(aiKinds, f.idx); });
+  if (nMem) aiNotes.push("学習した内容で判断した欄: " + nMem + "件");
 }
 if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
   var cr = await aiCall("/classify", { fields: unk.map(fieldForAI) });
@@ -576,12 +586,19 @@ if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
       var f = best.fields.filter(function (x) { return x.idx === +k; })[0], s = f && uniqSig(f); if (s) learn.push({ s: s, k: kd });
     });
     var nAi = Object.keys(cr.kinds).filter(function (k) { return cr.kinds[k] && cr.kinds[k] !== "none"; }).length; if (nAi) aiNotes.push("AIが判断した欄: " + nAi + "件");
-    if (MEM && learn.length) { var lr = await memPost("/learn", { items: learn }); if (lr && lr.added) aiNotes.push("AIの判断" + lr.added + "件を社内の学習に追加しました"); }
+    if (MEM && learn.length) { var lr = await memPost("/learn", { items: learn }); if (lr && lr.added) aiNotes.push("AIの判断" + lr.added + "件を学習に追加しました"); }
   }
 }
+var preFilled = {}; best.fields.forEach(function (f) { if (f.value) preFilled[f.idx] = 1; });
 var plan = FC.planFill(best.fields, values, CFG, aiKinds);
 applyActions(best.doc, plan.actions);
 var fx = fixInvalid(best.doc, plan.actions);
+// 次にもう一度押されたとき、人が直したかどうかを見分けるための控え(値そのものは持たず、短い記号だけ)
+try {
+  var snap = { url: here0, items: {}, pre: preFilled };
+  plan.actions.forEach(function (ac) { var el = best.doc.querySelector('[data-aff="' + ac.idx + '"]'); var f = best.fields.filter(function (x) { return x.idx === ac.idx; })[0]; if (el && f && ac.op === "fill") snap.items[ac.idx] = { h: hashStr(String(el.value || "").trim()), k: aiKinds[ac.idx] || FC.classify(f) || "" }; });
+  window.__ffFilled = snap;
+} catch (err) { /* noop */ }
 if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空のままなら、AIに「営業として無難な選択肢」を選ばせる(選択肢の文言だけを送る)
   var qs = [], seenR = {};
   best.fields.forEach(function (f) {
