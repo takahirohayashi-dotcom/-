@@ -274,6 +274,8 @@ function openHelper() {
   helperReady.p = new Promise(function (res) {
     helperReady.resolve = res;
     var n = 0, iv = setInterval(function () {   // 準備できるまで「こんにちは」を送る(すでに開いている窓は、これで返事をする)
+      var cl = false; try { cl = HELPER.closed; } catch (err) { cl = false; }
+      if (cl) { clearInterval(iv); aiFail = aiFail || "AIの窓が閉じられました(もう一度ブックマークを押すと開き直します)"; res(false); return; }
       if (++n > 40) { clearInterval(iv); res(false); return; }
       try { HELPER.postMessage({ t: "ff-hello" }, org); } catch (err) { /* 読み込み中 */ }
     }, 250);
@@ -287,7 +289,8 @@ function helperCall(fn, body, ms) {
     if (!ok) { aiFail = aiFail || "AIの窓から返事がありません(ポップアップの許可や、AIの窓が開いているかを確認してください)"; return null; }
     return new Promise(function (res) {
       var id = "r" + (++helperSeq) + "_" + Math.random().toString(36).slice(2), tm = setTimeout(function () { delete helperWait[id]; aiFail = aiFail || "AIの返事が遅すぎました"; res(null); }, ms || 45000);
-      helperWait[id] = function (d) { clearTimeout(tm); if (d.ok) { if (fn !== "memory" && fn !== "learn") aiOk = true; res(d.data); } else { if (fn !== "memory" && fn !== "learn") aiFail = d.err || "AIがエラーを返しました"; res(null); } };
+      var watch = setInterval(function () { var closed = false; try { closed = HELPER.closed; } catch (err) { closed = false; } if (closed && helperWait[id]) { clearInterval(watch); clearTimeout(tm); delete helperWait[id]; aiFail = "AIの窓が閉じられました(もう一度ブックマークを押すと開き直します)"; res(null); } }, 400);
+      helperWait[id] = function (d) { clearInterval(watch); clearTimeout(tm); if (d.ok) { if (fn !== "memory" && fn !== "learn") aiOk = true; res(d.data); } else { if (fn !== "memory" && fn !== "learn") aiFail = d.err || "AIがエラーを返しました"; res(null); } };
       try { HELPER.postMessage({ t: "ff-req", id: id, fn: fn, body: body || {} }, helperOrigin()); } catch (err) { clearTimeout(tm); aiFail = "AIの窓が閉じられました"; res(null); }
     });
   });

@@ -31,7 +31,7 @@ function collectSettings() {
   s.ai = { useHelper: $("aiUseHelper").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
   return s;
 }
-function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
+function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) { const sd = SETTINGS.sender || {}, miss = [["メールアドレス", sd.email], ["会社名", sd.company], ["姓", sd.sei], ["名", sd.mei]].filter(x => !String(x[1] || "").trim()).map(x => x[0]); if (miss.length) say("setMsg", "保存しました。ただし、" + miss.join("・") + " が空です。フォームの必須欄が埋まらないので、入れてから保存し直してください", "err"); else if (sd.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sd.email)) say("setMsg", "保存しました。ただし、メールアドレスの形が正しくないようです", "err"); else say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); } }
 function renderTpl(sel) {
   TPL = [...TEAM.map(t => ({ ...t, team: true })), ...(SETTINGS.templates || [])];
   const opt = (t, i) => `<option value="${i}">${esc(t.name)}</option>`;
@@ -70,9 +70,11 @@ function preview() {
 let BM_VER = "";
 // AIの窓のURL: GitHub Pages などで開いているときは同じ場所の ai.html、claude.ai の中では公開版の ai.html
 function helperUrl() {
-  const inClaude = /claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname) || !/^https?:$/.test(location.protocol);
-  if (!inClaude) { try { return new URL("ai.html", location.href).href; } catch (_) { /* noop */ } }
-  return window.__HELPER_URL || "";
+  // 公開版(または手元の確認用サーバー)で開いているときだけ同じ場所の ai.html。それ以外(claude.ai など)は公開版の ai.html
+  const pub = window.__HELPER_URL || "";
+  let pubOrigin = ""; try { pubOrigin = new URL(pub).origin; } catch (_) { /* noop */ }
+  if (location.origin === pubOrigin || /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { try { return new URL("ai.html", location.href).href; } catch (_) { /* noop */ } }
+  return pub;
 }
 function buildBookmarklet() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
