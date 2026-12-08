@@ -18,6 +18,7 @@
 <main>
   <h1>🤖 AIの窓</h1>
   <div class="st" id="st">準備中…</div>
+  <div class="st" id="handoff" hidden><div id="hoText"></div><button id="hoSave" style="margin-top:6px">このキーを保存する</button> <button id="hoCancel" style="margin-top:6px">保存しない</button></div>
   <ul id="log"></ul>
   <p class="sub">この窓は開いたままにしておくと、次からすぐ使えます(最小化してOK)。Geminiのキーはこの窓の中だけで使い、相手のサイトには渡しません。</p>
 </main>
@@ -169,6 +170,17 @@ return { company: company, choose: choose, classify: classify, judge: judge, int
   var $ = function (id) { return document.getElementById(id); };
   function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* noop */ } }
+  // claude.ai 版の設定画面から「AIの窓にキーを登録する」で開かれたとき: URLの#以降でキーを受け取る(#以降はサーバーに送られない)。
+  // すぐにURLから消し(履歴にも残さない)、本人が「保存する」を押したときだけ保存する
+  var HO = null;
+  (function () {
+    var hs = location.hash.replace(/^#/, ""); if (!/(^|&)(k|u|t)=/.test(hs)) return;
+    var q = {}; hs.split("&").forEach(function (kv) { var i = kv.indexOf("="); if (i > 0) { try { q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) { /* noop */ } } });
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* noop */ }
+    HO = { k: /^[\w.~+\/=-]{20,300}$/.test(q.k || "") ? q.k : "", m: String(q.m || "").replace(/[^\w.-]/g, "").slice(0, 60),
+      u: /^https:\/\/[^\s]{4,200}$/.test(q.u || "") ? q.u : "", t: String(q.t || "").slice(0, 200) };
+    if (!HO.k && !(HO.u && HO.t)) HO = null;
+  })();
   var S = load("ff_settings", {}), AI = S.ai || {};
   var KEY = /^[\w.~+\/=-]{20,300}$/.test(AI.key || "") ? AI.key : "";
   var SRV = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(AI.url || "") && AI.token ? { url: String(AI.url).replace(/\/+$/, ""), token: AI.token } : null;
@@ -176,6 +188,23 @@ return { company: company, choose: choose, classify: classify, judge: judge, int
 
   function status(html, cls) { var s = $("st"); s.className = "st " + (cls || ""); s.textContent = html; }
   function log(t) { var li = document.createElement("li"); li.textContent = new Date().toLocaleTimeString() + " " + t; var ul = $("log"); ul.insertBefore(li, ul.firstChild); while (ul.children.length > 30) ul.removeChild(ul.lastChild); }
+  if (HO) {
+    $("handoff").hidden = false;
+    $("hoText").textContent = "claude.ai 版の設定から、" + (HO.k ? "Geminiのキー(" + HO.k.slice(0, 3) + "…" + HO.k.slice(-3) + ")" : "") + (HO.u ? (HO.k ? "と" : "") + "会社のサーバーの設定" : "") + "を受け取りました。この窓に保存しますか?(このパソコンのこのブラウザにだけ保存されます)";
+    $("hoSave").onclick = function () {
+      var cur = load("ff_settings", {}); cur.ai = cur.ai || {};
+      if (HO.k) { cur.ai.key = HO.k; if (HO.m) cur.ai.model = HO.m; }
+      if (HO.u && HO.t) { cur.ai.url = HO.u; cur.ai.token = HO.t; }
+      save("ff_settings", cur); HO = null; $("handoff").hidden = true;
+      // 保存した設定をこの窓にすぐ反映して、使えるか確かめる
+      AI = cur.ai; KEY = /^[\w.~+\/=-]{20,300}$/.test(AI.key || "") ? AI.key : "";
+      SRV = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(AI.url || "") && AI.token ? { url: String(AI.url).replace(/\/+$/, ""), token: AI.token } : null;
+      gemini = KEY ? GEMINI.make(KEY, AI.model) : null;
+      status("確認中…", "");
+      handle("ping", {}).then(function (r) { status("✓ 保存して、接続できました(" + r.via + ")。この窓は閉じてかまいません", "ok"); }, function (e) { status("保存しましたが、接続できませんでした: " + e.message, "bad"); });
+    };
+    $("hoCancel").onclick = function () { HO = null; $("handoff").hidden = true; };
+  }
   status(KEY ? "待機中(自分のGeminiキー)" : SRV ? "待機中(会社のサーバー)" : "Geminiのキーが設定されていません。ツールの設定画面でキーを保存してください(学習だけは使えます)", KEY || SRV ? "ok" : "bad");
 
   // 会社のサーバー(中継・学習の共有)

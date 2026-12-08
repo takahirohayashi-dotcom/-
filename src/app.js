@@ -31,7 +31,7 @@ function collectSettings() {
   s.ai = { useHelper: $("aiUseHelper").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
   return s;
 }
-function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) { const sd = SETTINGS.sender || {}, miss = [["メールアドレス", sd.email], ["会社名", sd.company], ["姓", sd.sei], ["名", sd.mei]].filter(x => !String(x[1] || "").trim()).map(x => x[0]); if (miss.length) say("setMsg", "保存しました。ただし、" + miss.join("・") + " が空です。フォームの必須欄が埋まらないので、入れてから保存し直してください", "err"); else if (sd.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sd.email)) say("setMsg", "保存しました。ただし、メールアドレスの形が正しくないようです", "err"); else say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); } }
+function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); refreshHandoff(); if (msg && !$("aiHandoff").hidden && (SETTINGS.ai || {}).key) say("aiMsg", "キーを保存しました。この画面は claude.ai の中なので、続けて「🔑 AIの窓にキーを登録する」を押し、開いた窓で「このキーを保存する」を押してください(このパソコンで1回だけ)", "good"); if (msg) { const sd = SETTINGS.sender || {}, miss = [["メールアドレス", sd.email], ["会社名", sd.company], ["姓", sd.sei], ["名", sd.mei]].filter(x => !String(x[1] || "").trim()).map(x => x[0]); if (miss.length) say("setMsg", "保存しました。ただし、" + miss.join("・") + " が空です。フォームの必須欄が埋まらないので、入れてから保存し直してください", "err"); else if (sd.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sd.email)) say("setMsg", "保存しました。ただし、メールアドレスの形が正しくないようです", "err"); else say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); } }
 function renderTpl(sel) {
   TPL = [...TEAM.map(t => ({ ...t, team: true })), ...(SETTINGS.templates || [])];
   const opt = (t, i) => `<option value="${i}">${esc(t.name)}</option>`;
@@ -75,6 +75,18 @@ function helperUrl() {
   let pubOrigin = ""; try { pubOrigin = new URL(pub).origin; } catch (_) { /* noop */ }
   if (location.origin === pubOrigin || /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { try { return new URL("ai.html", location.href).href; } catch (_) { /* noop */ } }
   return pub;
+}
+// AIの窓が別の場所(公開版)にあるとき(claude.ai 版など): キーをAIの窓へ1回だけ受け渡すリンク。
+// キーは URL の # 以降に載せる(サーバーには送られない)。AIの窓は受け取るとすぐ URL から消し、本人が「保存する」を押したときだけ保存する
+function refreshHandoff() {
+  const a = $("aiHandoff"); if (!a) return;
+  const u = helperUrl(), ai = (SETTINGS && SETTINGS.ai) || {};
+  let same = false; try { same = new URL(u).origin === location.origin; } catch (_) { same = true; }
+  const key = /^[\w.~+\/=-]{20,300}$/.test(ai.key || "") ? ai.key : "";
+  const srv = /^https:\/\//.test(ai.url || "") && ai.token ? "&u=" + encodeURIComponent(ai.url) + "&t=" + encodeURIComponent(ai.token) : "";
+  if (same || !u || (!key && !srv)) { a.hidden = true; a.setAttribute("href", "#"); return; }
+  a.hidden = false;
+  a.setAttribute("href", u + "#" + (key ? "k=" + encodeURIComponent(key) + (ai.model ? "&m=" + encodeURIComponent(ai.model) : "") : "") + srv);
 }
 function buildBookmarklet() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
@@ -280,6 +292,8 @@ async function init() {
   const inClaude = /claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname) || !/^https?:$/.test(location.protocol);
   $("aiTest").hidden = inClaude; $("aiSandboxNote").hidden = !inClaude;
   // AIの窓を開いて、キーが使えるかを窓の中で確かめる(キーは窓の中だけで使う)
+  refreshHandoff();
+  $("aiHandoff").addEventListener("click", () => { setTimeout(() => say("aiMsg", "開いたAIの窓で「このキーを保存する」を押してください。窓に「接続できました」と出れば、このパソコンではAIが使えます", "good"), 100); });
   $("aiOpenHelper").onclick = () => {
     const u = helperUrl(); if (!u) return say("aiMsg", "AIの窓のURLが分かりません", "err");
     saveSettings(false);
