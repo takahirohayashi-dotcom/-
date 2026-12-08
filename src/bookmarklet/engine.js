@@ -583,19 +583,17 @@ var usesIntro = /\{ai_intro\}/.test((CFG.message || "") + (CFG.subject || ""));
 var aiNotes = [];
 if (aiForm) aiNotes.push("ツールのルールではフォームと判断できませんでしたが、AIがフォームと判断したので入力しました(内容をよく確認してください)");
 if (AI && (AI.classify || AI.judge || (AI.intro && usesIntro))) toast(["AIに確認しています…"], "ok");
-var introText = "";
-if (AI && AI.intro && usesIntro) {
-  var rI = lead && lead.i ? { intro: lead.i, kind: lead.k || "none", fact: lead.f || "", ok: true, pages: lead.p || 0, carried: true, web: lead.w || "" } : await researchIntro(company);
-  if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
-  else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + (rI.carried ? "元のサイトで調べた内容・" : "") + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
-  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + "で、書き出し文に使える具体的な取り組みが見つかりませんでした" + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
-}
+// 書き出し文は、フォームを先に入力してから調べる(調べるのに時間がかかっても、入力を待たせない)
+var introText = lead && lead.i ? lead.i : "", introPending = !!(AI && AI.intro && usesIntro && !(lead && lead.i));
+if (lead && lead.i && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + lead.w + "/もとにした事実:「" + (lead.f || "") + "」)。内容が正しいか必ず確認してください" : "AIが相手の" + (lead.k === "sponsor" ? "協賛・スポンサー活動" : lead.k === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(元のサイトで調べた内容・" + (lead.p || 0) + "ページを確認/もとにした事実:「" + (lead.f || "") + "」)"));
 if (companyNote) aiNotes.push(companyNote);
-var lv = Object.assign({}, row, { _company: company, ai_intro: introText });
-var values = FC.buildValues(CFG, lv);
-values.message = values.message.replace(/\n{3,}/g, "\n\n").replace(/^\s+/, "");
+function makeValues(intro) {
+  var v = FC.buildValues(CFG, Object.assign({}, row, { _company: company, ai_intro: intro }));
+  v.message = v.message.replace(/\n{3,}/g, "\n\n").replace(/^\s+/, ""); return v;
+}
+var values = makeValues(introText);
 var bad = FC.unresolved(values.subject + "\n" + values.message);
-if (bad.length) return toast(["未設定の差し込みがあります", bad.map(function (b) { return "{" + b + "}"; }).join("、"), "サイトの設定または本文テンプレを確認してください(入力はしていません)"], "err");
+if (bad.length) return toast(["未設定の差し込みがあります", bad.map(function (b) { return "{" + b + "}"; }).join("、"), "サイトの設定または本文テンプレを確認してください"], "err");
 var aiKinds = Object.assign({}, preKinds);
 // ルールで判定できなかった欄: ①社内で学習した記憶 → ②それでも分からない欄だけAIに聞く → ③AIの判断を記憶に足す
 var unk = best.fields.filter(function (f) { var k = FC.classify(f); return !Object.prototype.hasOwnProperty.call(preKinds, f.idx) && (!k || k === "none") && f.type !== "checkbox" && f.type !== "radio" && !f.value; });
@@ -606,6 +604,13 @@ if (MEM && unk.length) {
   unk = unk.filter(function (f) { var s = uniqSig(f); if (s && mem[s]) { if (mem[s] !== "none") aiKinds[f.idx] = mem[s]; nMem++; return false; } return true; });
   if (nMem) aiNotes.push("社内の学習から判断した欄: " + nMem + "件");
 }
+// ① ルール(と学習)で分かる欄を、すぐに入力する
+var plan = FC.planFill(best.fields, values, CFG, aiKinds);
+applyActions(best.doc, plan.actions);
+var fx = fixInvalid(best.doc, plan.actions);
+if (AI && ((AI.classify && unk.length) || introPending)) toast(["✓ " + plan.filled.length + "項目を入力しました" + (company ? "(" + company + ")" : ""), AI.classify && unk.length ? "AIで残りの欄を確認しています…" : "", introPending ? "書き出し文を調べています…(終わったら本文に入れます。そのまま待っても、先に確認を始めてもかまいません)" : ""].filter(Boolean), "ok");
+// ② ルールで分からなかった欄をAIに聞いて、分かった欄だけ足して入力する(すでに人が書いた欄は触らない)
+var nBefore = Object.keys(aiKinds).length;
 if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
   var cr = await aiCall("/classify", { fields: unk.map(fieldForAI) });
   if (cr && cr.kinds) {
@@ -619,9 +624,14 @@ if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
     if (MEM && learn.length) { var lr = await memPost("/learn", { items: learn }); if (lr && lr.added) aiNotes.push("AIの判断" + lr.added + "件を社内の学習に追加しました"); }
   }
 }
-var plan = FC.planFill(best.fields, values, CFG, aiKinds);
-applyActions(best.doc, plan.actions);
-var fx = fixInvalid(best.doc, plan.actions);
+if (Object.keys(aiKinds).length > nBefore) {
+  var plan2 = FC.planFill(best.fields, values, CFG, aiKinds), done1 = {};
+  plan.actions.forEach(function (a) { done1[a.idx] = 1; });
+  var add = plan2.actions.filter(function (a) { if (done1[a.idx]) return false; var el = best.doc.querySelector('[data-aff="' + a.idx + '"]'); return el && (a.op !== "fill" || !el.value); });
+  applyActions(best.doc, add);
+  var fx2 = fixInvalid(best.doc, add); fx.fixed = fx.fixed.concat(fx2.fixed); fx.bad = fx.bad.concat(fx2.bad);
+  plan = plan2;
+}
 if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空のままなら、AIに「営業として無難な選択肢」を選ばせる(選択肢の文言だけを送る)
   var qs = [], seenR = {};
   best.fields.forEach(function (f) {
@@ -645,6 +655,26 @@ if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空
       } catch (err) { /* noop */ }
     });
     if (nPick) { aiNotes.push("AIが必須の選択項目を" + nPick + "件選びました(内容を確認してください)"); plan.unfilled = plan.unfilled.filter(function (u) { return !/^(select|radio):/.test(u); }); }
+  }
+}
+// ③ 書き出し文を調べて、本文(と件名)に入れ直す。人がすでに本文を書き換えていたら上書きしない
+if (introPending) {
+  var rI = await researchIntro(company);
+  if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
+  else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
+  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + "で、書き出し文に使える具体的な取り組みが見つかりませんでした" + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  if (introText) {
+    var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, CFG, aiKinds), oldV = {}, edited = false;
+    plan.actions.forEach(function (a) { if (a.op === "fill") oldV[a.idx] = a.value; });
+    var upd = plan3.actions.filter(function (a) {
+      if (a.op !== "fill" || oldV[a.idx] == null || oldV[a.idx] === a.value) return false;
+      var el = best.doc.querySelector('[data-aff="' + a.idx + '"]'); if (!el) return false;
+      if (String(el.value) !== String(oldV[a.idx])) { edited = true; return false; }
+      return true;
+    });
+    applyActions(best.doc, upd);
+    if (edited) aiNotes.push("本文が書き換えられていたため、書き出し文は入れませんでした(入れる場合は次の文を使ってください:「" + introText + "」)");
+    values = values3;
   }
 }
 var jd = judgeLink(best.fields, true), few = plan.filled.length < 3;
