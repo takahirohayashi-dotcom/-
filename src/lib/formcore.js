@@ -161,7 +161,9 @@
     if (has(/フリガナ|ふりがな|ﾌﾘｶﾞﾅ|kana|カナ|furigana|hurigana|ひらがな|カタカナ/)) return seiMei("kana_sei", "kana_mei", "kana");
     if (has(/部署|部門|department|division/)) return "department";
     if (has(/役職|position|job.?title/)) return "position";
-    if (has(/会社|企業|法人|組織|団体|御社|貴社|company|corp|organi[sz]ation|firm/)) return "company";
+    // 「企業所在地」「企業サイトURL」「会社住所」のように、会社の"住所・URL"を聞く欄は会社名にしない(下の住所・URLの判定に回す)
+    if (has(/会社|企業|法人|組織|団体|御社|貴社|company|corp|organi[sz]ation|firm/) && t !== "url" &&
+        !has(/住所|所在地|address|番地|郵便|〒|都道府県|市区町村|(?<![a-z])url(?![a-z])|ホームページ|website|web.?site|サイト|(?<![a-z])hp(?![a-z])|(?<![a-z])zip|postal/)) return "company";
     if (SEI_RE.test(hay) || MEI_RE.test(hay) ||
         has(/姓名|氏名|お名前|ご氏名|名前|担当|fullname|full.?name|your.?name|(?<![a-z])name(?![a-z])/))
       return seiMei("sei", "mei", "fullname");
