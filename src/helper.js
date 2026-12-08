@@ -4,6 +4,8 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
+  // この窓で保存できるか(claude.ai の画面から開くと、ブラウザの制限で保存できない窓になることがある)
+  var STORE_OK = (function () { try { localStorage.setItem("ff_probe", "1"); localStorage.removeItem("ff_probe"); return true; } catch (e) { return false; } })();
   function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* noop */ } }
   // claude.ai 版の設定画面から「AIの窓にキーを登録する」で開かれたとき: URLの#以降でキーを受け取る(#以降はサーバーに送られない)。
@@ -22,26 +24,42 @@
   var SRV = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(AI.url || "") && AI.token ? { url: String(AI.url).replace(/\/+$/, ""), token: AI.token } : null;
   var gemini = KEY ? GEMINI.make(KEY, AI.model) : null;
 
+  function applyAI(ai) {
+    AI = ai || {}; KEY = /^[\w.~+\/=-]{20,300}$/.test(AI.key || "") ? AI.key : "";
+    SRV = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(AI.url || "") && AI.token ? { url: String(AI.url).replace(/\/+$/, ""), token: AI.token } : null;
+    gemini = KEY ? GEMINI.make(KEY, AI.model) : null;
+  }
+  function saveAI(patch) {   // ツールの設定(ff_settings)の ai に足して保存する
+    var cur = load("ff_settings", {}); cur.ai = Object.assign(cur.ai || {}, patch); save("ff_settings", cur);
+    var back = load("ff_settings", {}); return !!(back.ai && ((patch.key && back.ai.key === patch.key) || (patch.url && back.ai.url === patch.url)));
+  }
+  function idle() {
+    if (!STORE_OK) { status("この窓は claude.ai の画面から開かれたため、ブラウザの制限でキーを保存・読み込みできません。フォームのページでブックマークを押すと開く「AIの窓」で、下の欄にキーを貼ってください。", "bad"); $("keyBox").hidden = true; return; }
+    status(KEY ? "待機中(自分のGeminiキー)" : SRV ? "待機中(会社のサーバー)" : "Geminiのキーが設定されていません。下の欄にキーを貼って保存してください(学習だけは使えます)", KEY || SRV ? "ok" : "bad");
+    $("keyBox").hidden = !!(KEY || SRV);
+  }
   function status(html, cls) { var s = $("st"); s.className = "st " + (cls || ""); s.textContent = html; }
   function log(t) { var li = document.createElement("li"); li.textContent = new Date().toLocaleTimeString() + " " + t; var ul = $("log"); ul.insertBefore(li, ul.firstChild); while (ul.children.length > 30) ul.removeChild(ul.lastChild); }
   if (HO) {
     $("handoff").hidden = false;
     $("hoText").textContent = "claude.ai 版の設定から、" + (HO.k ? "Geminiのキー(" + HO.k.slice(0, 3) + "…" + HO.k.slice(-3) + ")" : "") + (HO.u ? (HO.k ? "と" : "") + "会社のサーバーの設定" : "") + "を受け取りました。この窓に保存しますか?(このパソコンのこのブラウザにだけ保存されます)";
     $("hoSave").onclick = function () {
-      var cur = load("ff_settings", {}); cur.ai = cur.ai || {};
-      if (HO.k) { cur.ai.key = HO.k; if (HO.m) cur.ai.model = HO.m; }
-      if (HO.u && HO.t) { cur.ai.url = HO.u; cur.ai.token = HO.t; }
-      save("ff_settings", cur); HO = null; $("handoff").hidden = true;
-      // 保存した設定をこの窓にすぐ反映して、使えるか確かめる
-      AI = cur.ai; KEY = /^[\w.~+\/=-]{20,300}$/.test(AI.key || "") ? AI.key : "";
-      SRV = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(AI.url || "") && AI.token ? { url: String(AI.url).replace(/\/+$/, ""), token: AI.token } : null;
-      gemini = KEY ? GEMINI.make(KEY, AI.model) : null;
-      status("確認中…", "");
-      handle("ping", {}).then(function (r) { status("✓ 保存して、接続できました(" + r.via + ")。この窓は閉じてかまいません", "ok"); }, function (e) { status("保存しましたが、接続できませんでした: " + e.message, "bad"); });
+      var patch = {}; if (HO.k) { patch.key = HO.k; if (HO.m) patch.model = HO.m; } if (HO.u && HO.t) { patch.url = HO.u; patch.token = HO.t; }
+      var ok = STORE_OK && saveAI(patch); HO = null; $("handoff").hidden = true;
+      if (!ok) { status("この窓は claude.ai の画面から開かれたため、ブラウザの制限で保存できませんでした。フォームのページでブックマークを押すと開く「AIの窓」で、キーを貼って保存してください。", "bad"); return; }
+      applyAI(load("ff_settings", {}).ai); status("確認中…", "");
+      handle("ping", {}).then(function (r) { idle(); status("✓ 保存して、接続できました(" + r.via + ")。この窓は閉じてかまいません", "ok"); }, function (e) { idle(); status("保存しましたが、接続できませんでした: " + e.message, "bad"); });
     };
     $("hoCancel").onclick = function () { HO = null; $("handoff").hidden = true; };
   }
-  status(KEY ? "待機中(自分のGeminiキー)" : SRV ? "待機中(会社のサーバー)" : "Geminiのキーが設定されていません。ツールの設定画面でキーを保存してください(学習だけは使えます)", KEY || SRV ? "ok" : "bad");
+  idle();
+  $("keySave").onclick = function () {
+    var k = ($("keyIn").value || "").replace(/\s+/g, "");
+    if (!/^[\w.~+\/=-]{20,300}$/.test(k)) { $("keyMsg").textContent = "キーの形が正しくありません。Google AI Studio で発行したキーをそのまま貼ってください"; return; }
+    if (!saveAI({ key: k })) { $("keyMsg").textContent = "この窓では保存できませんでした(ブラウザの制限)"; return; }
+    $("keyIn").value = ""; applyAI(load("ff_settings", {}).ai); $("keyMsg").textContent = ""; status("確認中…", "");
+    handle("ping", {}).then(function (r) { idle(); status("✓ 保存して、接続できました(" + r.via + ")。この窓は開いたままでも、閉じてもかまいません", "ok"); }, function (e) { idle(); status("保存しましたが、接続できませんでした: " + e.message, "bad"); $("keyBox").hidden = false; });
+  };
 
   // 会社のサーバー(中継・学習の共有)
   function srv(path, body) {
@@ -73,10 +91,11 @@
   var ALLOWED = { classify: 1, judge: 1, intro: 1, company: 1, choose: 1, ping: 1, memory: 1, learn: 1 };
   var count = 0, windowStart = Date.now();
   async function handle(fn, body) {
+    if (!KEY && !SRV) applyAI(load("ff_settings", {}).ai);   // 別のタブで保存されたキーも使う
     if (fn === "ping") {
       if (gemini) { await gemini("「ok」とだけ答えてください。", { type: "OBJECT", properties: { ok: { type: "STRING" } }, required: ["ok"] }); return { ok: true, via: "Gemini" }; }
       if (SRV) { await srv("/ping"); return { ok: true, via: "会社のサーバー" }; }
-      throw new Error("AIの窓にGeminiのキーが設定されていません(ツールの設定画面でキーを保存してください)");
+      throw new Error("AIの窓にGeminiのキーが設定されていません(開いている「AIの窓」の欄にキーを貼って保存してください)");
     }
     if (fn === "memory") {
       var merged = {};
@@ -97,7 +116,7 @@
     if (!f) throw new Error("この依頼には対応していません");
     if (gemini) return f(gemini, body);
     if (SRV) return srv("/" + fn, body);
-    throw new Error("AIの窓にGeminiのキーが設定されていません(ツールの設定画面でキーを保存してください)");
+    throw new Error("AIの窓にGeminiのキーが設定されていません(開いている「AIの窓」の欄にキーを貼って保存してください)");
   }
 
   window.addEventListener("message", function (ev) {
@@ -113,7 +132,7 @@
     if (d.fn !== "memory") log(host + ": " + ({ classify: "欄の判断", judge: "ページの判定", intro: "書き出し文", company: "会社名", choose: "選択肢", ping: "接続確認", learn: "学習" }[d.fn] || d.fn));
     status("処理中…(" + host + ")", "");
     Promise.resolve().then(function () { return handle(d.fn, d.body && typeof d.body === "object" ? d.body : {}); })
-      .then(function (data) { status(KEY ? "待機中(自分のGeminiキー)" : SRV ? "待機中(会社のサーバー)" : "Geminiのキーが設定されていません", KEY || SRV ? "ok" : "bad"); reply({ ok: true, data: data }); },
+      .then(function (data) { idle(); reply({ ok: true, data: data }); },
         function (e) { var msg = String(e && e.message || e).slice(0, 160); status(msg, "bad"); log("✗ " + msg); reply({ ok: false, err: msg }); });
   });
   // 設定画面の「AIの窓を開いて確認」から開いたとき: キーが使えるかをこの窓の中で確かめる

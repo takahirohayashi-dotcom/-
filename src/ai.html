@@ -19,6 +19,11 @@
   <h1>🤖 AIの窓</h1>
   <div class="st" id="st">準備中…</div>
   <div class="st" id="handoff" hidden><div id="hoText"></div><button id="hoSave" style="margin-top:6px">このキーを保存する</button> <button id="hoCancel" style="margin-top:6px">保存しない</button></div>
+  <div class="st" id="keyBox" hidden>
+    <div>Geminiのキーを、ここに貼って保存できます(このパソコンのこのブラウザにだけ保存されます)。</div>
+    <input id="keyIn" type="password" autocomplete="off" placeholder="AQ.… または AIza…" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px">
+    <button id="keySave" style="margin-top:6px">保存して接続を確認</button> <span id="keyMsg" class="sub"></span>
+  </div>
   <ul id="log"></ul>
   <p class="sub">この窓は開いたままにしておくと、次からすぐ使えます(最小化してOK)。Geminiのキーはこの窓の中だけで使い、相手のサイトには渡しません。</p>
 </main>

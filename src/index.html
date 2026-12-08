@@ -79,7 +79,7 @@
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="aiUseHelper"> AIと学習を使う(フォームでブックマークを押すと、小さな「AIの窓」が開きます。キーはその窓の中だけで使い、ブックマークや相手のサイトには入れません)</label>
     <div class="row" id="aiTestRow" style="margin-top:8px"><button id="aiTest" class="sm" hidden>この画面で接続テスト</button><a id="aiHandoff" class="bm" target="_blank" rel="noopener noreferrer" href="#" hidden>🔑 AIの窓にキーを登録する</a><button id="aiOpenHelper" class="sm">AIの窓を開いて確認</button><button id="aiAddIntro" class="sm">本文の先頭に {ai_intro} を追加</button></div>
     <div class="msg" id="aiMsg"></div>
-    <p class="hint" id="aiSandboxNote" style="margin:6px 0 0">※この画面は claude.ai の中にあるため、キーを「保存」したあと、<b>「🔑 AIの窓にキーを登録する」を1回押して</b>、開いた窓で「このキーを保存する」を押してください(このパソコンで1回だけ。キーを変えたときはもう一度)。</p>
+    <p class="hint" id="aiSandboxNote" style="margin:6px 0 0">※この画面は claude.ai の中にあるため、ここに入れたキーはそのままではAIの窓から使えません。<b>いちばん確実な方法</b>: 相手のフォームのページでブックマークを押すと開く「AIの窓」の欄に、キーを貼って「保存して接続を確認」を押してください(このパソコンで1回だけ)。または、キーを「保存」したあと「🔑 AIの窓にキーを登録する」を押し、開いた窓で「このキーを保存する」を押します。</p>
     <details class="sub"><summary>詳しい設定・管理者向け(通常は触らなくてOK)</summary>
       <label>(任意)使うモデル名(空欄でOK。使えないときは自動で別のモデルに切り替えます)<input id="aiModel" placeholder="gemini-3.5-flash-lite"></label>
       <p class="hint" style="margin:8px 0 4px"><b>会社のサーバー(無料のCloudflare)</b>を管理者が用意すると、次のことができます。社員は下の2つを入れます。<br>
