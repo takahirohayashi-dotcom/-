@@ -326,9 +326,14 @@ async function init() {
   $("saveBtn").onclick = () => saveSettings(); $("previewBtn").onclick = preview;
   $("bmLink").onclick = e => { e.preventDefault(); say("bmMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };
   $("bmCopy").onclick = async () => {
-    const href = $("bmLink").getAttribute("href"), t = $("bmText"); t.value = href; t.hidden = false;
-    try { await navigator.clipboard.writeText(href); say("bmMsg", "コピーしました。ブックマークのURL欄に貼り付けてください", "good"); }
-    catch (_) { t.select(); say("bmMsg", "自動コピーできませんでした。下の欄を全選択してコピー(Ctrl/⌘+C)し、ブックマークのURL欄に貼り付けてください", ""); }
+    // ブックマークのURLには自社情報(とキー)が入るので、画面には出さずにコピーする。自動コピーできないときだけ表示し、1分で消す
+    const href = $("bmLink").getAttribute("href"), t = $("bmText");
+    try { await navigator.clipboard.writeText(href); t.value = ""; t.hidden = true; say("bmMsg", "コピーしました。ブックマークのURL欄に貼り付けてください(このURLには自社情報とキーが入っています。ほかの場所には貼らないでください)", "good"); }
+    catch (_) {
+      t.value = href; t.hidden = false; t.select();
+      say("bmMsg", "自動コピーできませんでした。下の欄を全選択してコピー(Ctrl/⌘+C)し、ブックマークのURL欄に貼り付けてください(1分で消えます。画面共有中は注意してください)", "");
+      clearTimeout(window.__bmHide); window.__bmHide = setTimeout(() => { t.value = ""; t.hidden = true; }, 60000);
+    }
   };
   $("loadBtn").onclick = loadList;
   $("selUnproc").onclick = () => selectDefault("unproc"); $("selAll").onclick = () => selectDefault("all"); $("selNone").onclick = () => { SEL = new Set(); renderTable(); };
