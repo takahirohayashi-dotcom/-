@@ -85,7 +85,7 @@ function refreshHandoff() {
   let same = false; try { same = new URL(u).origin === location.origin; } catch (_) { same = true; }
   const key = /^[\w.~+\/=-]{20,300}$/.test(ai.key || "") ? ai.key : "";
   const srv = /^https:\/\//.test(ai.url || "") && ai.token ? "&u=" + encodeURIComponent(ai.url) + "&t=" + encodeURIComponent(ai.token) : "";
-  if (same || !u || (!key && !srv)) { a.hidden = true; a.setAttribute("href", "#"); return; }
+  if (ai.useHelper !== true || same || !u || (!key && !srv)) { a.hidden = true; a.setAttribute("href", "#"); return; }
   a.hidden = false;
   a.setAttribute("href", u + "#" + (key ? "k=" + encodeURIComponent(key) + (ai.model ? "&m=" + encodeURIComponent(ai.model) : "") : "") + srv);
 }
@@ -93,7 +93,17 @@ function buildBookmarklet() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
   // AIと学習は「AIの窓」(ツールと同じサイトの ai.html)が受け持つ。ブックマークにはキーも合言葉も入れない
-  if (ai.useHelper !== false) cfg.ai = { helper: helperUrl(), hv: window.__HELPER_VER || "", classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, learn: true, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  const common = { classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  const srvOk = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token;
+  if (ai.useHelper === true) {
+    // AIの窓を使う: ブックマークにはキーも合言葉も入れない。押すたびに小さな窓が開く
+    cfg.ai = Object.assign({ helper: helperUrl(), hv: window.__HELPER_VER || "", learn: true }, common);
+  } else if (/^[\w.~+\/=-]{20,300}$/.test(ai.key || "") || srvOk) {
+    // 標準(窓なし): キーはブックマークの中。画面は切り替わらない
+    cfg.ai = Object.assign({}, common);
+    if (/^[\w.~+\/=-]{20,300}$/.test(ai.key || "")) { cfg.ai.key = ai.key; cfg.ai.model = String(ai.model || "").replace(/[^\w.-]/g, ""); }
+    if (srvOk) { cfg.ai.url = String(ai.url).replace(/\/+$/, ""); cfg.ai.token = ai.token; }
+  }
   // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
   let h = 2166136261; const src = BM_MIN + JSON.stringify(cfg);
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
@@ -263,7 +273,7 @@ async function init() {
   $("subject").value = SETTINGS.subject; $("message").value = SETTINGS.message; $("prefer").value = SETTINGS.inquiry_type_prefer.join(", ");
   SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" }, SETTINGS.ai || {});
   $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
-  $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiUseHelper").checked = SETTINGS.ai.useHelper !== false; 
+  $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiUseHelper").checked = SETTINGS.ai.useHelper === true; 
   $("aiUrl").value = SETTINGS.ai.url; $("aiToken").value = SETTINGS.ai.token; $("aiClassify").checked = !!SETTINGS.ai.classify; $("aiJudge").checked = !!SETTINGS.ai.judge; $("aiIntro").checked = !!SETTINGS.ai.intro;
   $("aiWorkerCode").value = window.__WORKER || "";
   renderTpl(); refreshBookmarklet();
@@ -291,7 +301,7 @@ async function init() {
   };
   // claude.ai の中では外部へ接続できず、キーもAIの窓から読めない。GitHub Pages などの公開版では、この画面で接続テストできる
   const inClaude = /claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname) || !/^https?:$/.test(location.protocol);
-  $("aiTest").hidden = inClaude; $("aiSandboxNote").hidden = !inClaude;
+  $("aiTest").hidden = inClaude; const noteSync = () => { $("aiSandboxNote").hidden = !(inClaude && $("aiUseHelper").checked); }; noteSync(); $("aiUseHelper").addEventListener("change", noteSync);
   // AIの窓を開いて、キーが使えるかを窓の中で確かめる(キーは窓の中だけで使う)
   refreshHandoff();
   $("aiHandoff").addEventListener("click", () => { setTimeout(() => say("aiMsg", "開いたAIの窓で「このキーを保存する」を押してください。窓に「接続できました」と出れば、このパソコンではAIが使えます", "good"), 100); });

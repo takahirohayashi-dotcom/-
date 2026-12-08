@@ -252,12 +252,15 @@ function judgeLink(fields, formFound) {
 
 // ---- AI(Gemini)連携: 「AIの窓」(ツールと同じサイトの ai.html)に頼む。
 // Geminiのキー・会社のサーバーの合言葉はブックマークにも相手のページにも入れない。相手のページに渡るのはAIの答えだけ
-var AI = CFG.ai && /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:\/]/.test(CFG.ai.helper || "") ? CFG.ai : null, aiFail = "", aiOk = false;
+// 2つのやり方: ①標準(窓なし)= キーはブックマークの中。画面は切り替わらない
+//              ②AIの窓 = キーは窓の中だけ(相手のページに一切渡らない)。押すと小さな窓が開く
+var AIMODE = !CFG.ai ? "" : /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:\/]/.test(CFG.ai.helper || "") ? "helper" : (CFG.ai.key || (CFG.ai.url && CFG.ai.token)) ? "direct" : "";
+var AI = AIMODE ? CFG.ai : null, aiFail = "", aiOk = false;
 var HELPER = null, helperReady = null, helperSeq = 0, helperWait = {};
 function helperOrigin() { try { return new URL(AI.helper).origin; } catch (err) { return ""; } }
 // ブックマークを押した瞬間にだけ新しい窓を開ける(ブラウザの決まり)ので、最初に呼ぶ
 function openHelper() {
-  if (!AI || location.origin === helperOrigin() || /(^|\.)(claude\.ai|claudeusercontent\.com)$/i.test(location.hostname)) return;
+  if (AIMODE !== "helper" || location.origin === helperOrigin() || /(^|\.)(claude\.ai|claudeusercontent\.com)$/i.test(location.hostname)) return;
   var w = null;
   try { w = window.open("", "ff_ai_helper", "popup,width=380,height=320,left=" + Math.max(0, (screen.availWidth || 1200) - 400) + ",top=60"); } catch (err) { w = null; }
   if (!w) { aiFail = "AIの窓を開けませんでした(このサイトでポップアップを許可してください)"; return; }
@@ -288,7 +291,7 @@ function openHelper() {
   helperReady.p.then(function () { if (helperReady.p_then) helperReady.p_then(); });
 }
 function helperCall(fn, body, ms) {
-  if (!AI || !HELPER) return Promise.resolve(null);
+  if (AIMODE !== "helper" || !HELPER) return Promise.resolve(null);
   return helperReady.p.then(function (ok) {
     if (!ok) { aiFail = aiFail || "AIの窓から返事がありません(ポップアップの許可や、AIの窓が開いているかを確認してください)"; return null; }
     return new Promise(function (res) {
@@ -299,16 +302,45 @@ function helperCall(fn, body, ms) {
     });
   });
 }
-function aiCall(path, body) { return AI ? helperCall(path.replace("/", ""), body) : Promise.resolve(null); }
-function aiPing() { return helperCall("ping", {}, 40000).then(function (r) { return r && r.ok ? "" : (aiFail || "AIに接続できませんでした"); }); }
+// ---- 窓を使わないやり方: 相手のページのスクリプトに覗かれないよう、空の枠(iframe)の中の、差し替えられていない通信機能を使う
+var cleanFrame = null;
+function safeFetch(url, init) {
+  var f = fetch;
+  try {
+    if (!cleanFrame || !cleanFrame.isConnected) { cleanFrame = D.createElement("iframe"); cleanFrame.style.cssText = "display:none;width:0;height:0;border:0;position:absolute"; cleanFrame.setAttribute("aria-hidden", "true"); D.documentElement.appendChild(cleanFrame); }
+    if (cleanFrame.contentWindow && cleanFrame.contentWindow.fetch) f = cleanFrame.contentWindow.fetch.bind(cleanFrame.contentWindow);
+  } catch (err) { f = fetch; }
+  return f(url, init);
+}
+var GCALL = null;
+function srvCall(path, body, quiet) {   // 会社のサーバー(中継・学習の共有)
+  if (!AI || !AI.url || !AI.token) return Promise.resolve(null);
+  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 15000);
+  return safeFetch(String(AI.url).replace(/\/+$/, "") + path, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-token": AI.token }, body: JSON.stringify(body || {}) })
+    .then(function (r) { clearTimeout(tm); if (!r.ok) { if (!quiet) aiFail = r.status === 401 ? "会社のサーバーの合言葉が違います" : r.status === 429 ? "会社のサーバーの1日の上限に達しました" : "会社のサーバーがエラーを返しました(" + r.status + ")"; return null; } return r.json(); })
+    .catch(function () { clearTimeout(tm); if (!quiet) aiFail = "会社のサーバーに接続できませんでした(このサイトの設定で通信が止められている可能性があります)"; return null; });
+}
+function directCall(fn, body) {
+  if (fn === "memory" || fn === "learn") return srvCall("/" + fn, body, true);   // 学習は会社のサーバーがあるときだけ
+  if (AI.key) {
+    if (!GCALL) GCALL = GEMINI.make(AI.key, AI.model, safeFetch);
+    var job = fn === "ping" ? GCALL("「ok」とだけ答えてください。", { type: "OBJECT", properties: { ok: { type: "STRING" } }, required: ["ok"] }).then(function () { return { ok: true }; })
+      : (Object.prototype.hasOwnProperty.call(AICORE, fn) && typeof AICORE[fn] === "function" ? AICORE[fn](GCALL, body || {}) : Promise.reject(new Error("対応していない依頼です")));
+    return job.then(function (r) { aiOk = true; return r; }, function (e) { aiFail = String(e && e.message || e).replace(/^MODEL$/, "使えるGeminiのモデルが見つかりません") || "Geminiに接続できませんでした"; return null; });
+  }
+  return srvCall("/" + fn, body).then(function (r) { if (r) aiOk = true; return r; });
+}
+function aiRequest(fn, body, ms) { return !AI ? Promise.resolve(null) : AIMODE === "helper" ? helperCall(fn, body, ms) : directCall(fn, body); }
+function aiCall(path, body) { return aiRequest(path.replace("/", ""), body); }
+function aiPing() { return aiRequest("ping", {}, 40000).then(function (r) { return r && r.ok ? "" : (aiFail || "AIに接続できませんでした"); }); }
 async function aiStatusLine() {
   if (!AI) return "AI: 使っていません(設定画面でGeminiのキーを入れて保存し、ブックマークを作り直すと使えます)";
-  if (aiOk) return "AI: ✓ 動いています(AIの窓)";
+  if (aiOk) return "AI: ✓ 動いています(" + (AIMODE === "helper" ? "AIの窓" : AI.key ? "Gemini" : "会社のサーバー") + ")";
   var why = aiFail || await aiPing();
   return aiOk ? "AI: ✓ 接続できています(今回はAIの出番がありませんでした)" : "AI: ✗ " + why;
 }
 // ---- 社内で共有する学習(会社のサーバー)。送るのは入力欄の見出しと種類だけ
-var MEM = AI && AI.learn !== false ? AI : null;   // 学習の記憶もAIの窓が持つ(このブラウザ+会社のサーバー)
+var MEM = AIMODE === "helper" && AI.learn !== false ? AI : (AIMODE === "direct" && AI.url && AI.token ? AI : null);   // 学習: AIの窓(このブラウザ+会社のサーバー)、または会社のサーバー
 function memSig(f) {
   var t = f.type === "select" ? "s" : f.type === "textarea" ? "m" : "t";
   var lb = String(f.label || "").replace(/必須|任意|[※＊*◆■●・:：()（）\[\]「」\s]/g, "").toLowerCase().slice(0, 50);
@@ -317,7 +349,7 @@ function memSig(f) {
   return nm.length >= 2 || ph.length >= 2 ? t + "|n:" + nm + "|p:" + ph : "";
 }
 var memFail = "";
-function memPost(path, body) { return helperCall(path.replace("/", ""), body, 15000); }
+function memPost(path, body) { return aiRequest(path.replace("/", ""), body, 15000); }
 function memLoad() { return memPost("/memory", {}).then(function (j) { return (j && j.mem && typeof j.mem === "object") ? j.mem : {}; }); }
 function hashStr(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
 function fieldForAI(f) { return { i: f.idx, type: f.type, label: f.label, name: f.name, placeholder: f.placeholder, options: (f.options || []).slice(0, 12).map(function (o) { return o.t; }) }; }
@@ -469,7 +501,7 @@ docs.forEach(function (d) {
 });
 var preKinds = {}, aiForm = false;
 if (!best || !FC.looksLikeForm(best.fields)) {
-  if (/(^|\.)(claude\.ai|claudeusercontent\.com|anthropic\.com)$/i.test(location.hostname) || (AI && location.origin === helperOrigin())) return toast(["ここはツールの画面です", "このボタンは、相手の会社の問い合わせフォームのページを開いてから押してください", AI ? "このブックマークはAIを使う設定になっています(キーはブックマークに入っていません)" : "このブックマークはAIを使わない設定です(キーを入れて保存し、ブックマークを作り直すと使えます)"], "warn");
+  if (/(^|\.)(claude\.ai|claudeusercontent\.com|anthropic\.com)$/i.test(location.hostname) || (AI && location.origin === helperOrigin())) return toast(["ここはツールの画面です", "このボタンは、相手の会社の問い合わせフォームのページを開いてから押してください", AI ? (AIMODE === "helper" ? "このブックマークはAIの窓を使う設定です(キーはブックマークに入っていません)" : "このブックマークはAIを使う設定です") : "このブックマークはAIを使わない設定です(キーを入れて保存し、ブックマークを作り直すと使えます)"], "warn");
   // ツールのルールではフォームと判断できなくても、AIが「名前・メール・本文などの入力欄がある」と判断したら入力する
   if (best && best.fields.length && AI && AI.classify) {
     var cand = best.fields.filter(function (f) { return f.type !== "checkbox" && f.type !== "radio" && !f.value; }).slice(0, 40);

@@ -21,7 +21,7 @@ HELPER_JS = "var HELPER_VER = " + json.dumps(HELPER_VER) + ";\n" + _hj
 # 1) ブックマークレット本体(formcore + aicore + engine を1つの関数にまとめて圧縮)
 os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
 # 設定(CFG)は、相手のページのグローバル変数を通さずに、関数へ直接渡す(相手のページに横取りされないため)
-full = "!async function(CFG){\nvar module={exports:{}};\n" + core + "\n;var FC=module.exports;\n" + ai + "\n" + engine + "\n}(__FF_CFG__);\n"
+full = "!async function(CFG){\nvar module={exports:{}};\n" + core + "\n;var FC=module.exports;\n" + ai + "\n" + rd("src/lib/gemini.js") + "\n" + engine + "\n}(__FF_CFG__);\n"
 wr("build/bookmarklet.full.js", full)
 subprocess.run(["npx", "--yes", "terser", "build/bookmarklet.full.js", "--compress", "--mangle", "--comments", "false", "-o", "build/bookmarklet.min.js"], cwd=ROOT, check=True)
 bm = rd("build/bookmarklet.min.js")

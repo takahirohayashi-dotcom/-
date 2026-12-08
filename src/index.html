@@ -76,7 +76,8 @@
     <p class="hint" id="aiIntroHint" style="margin:4px 0 0"></p>
     <label>書き出し文の方向性(AIが相手の協賛・イベント・地域活動などを調べて、この方向で1文を作ります)<input id="aiAngle" placeholder="例: イベントへの協賛・タイアップのご提案"></label>
     <label>調べても使える取り組みが見つからなかったときの書き出し文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>
-    <label class="chk" style="margin-top:8px"><input type="checkbox" id="aiUseHelper"> AIと学習を使う(フォームでブックマークを押すと、小さな「AIの窓」が開きます。キーはその窓の中だけで使い、ブックマークや相手のサイトには入れません)</label>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="aiUseHelper"> 「AIの窓」を使う(安全重視・任意)</label>
+    <p class="hint" style="margin:2px 0 0">オフ(標準): キーはブックマークの中に入り、押しても画面は切り替わりません。請求先を登録していない無料のキーを使い、ブックマークを人に渡さないでください。<br>オン: キーは「AIの窓」の中だけで使い、相手のサイトには一切渡りません。押すたびに小さな窓が開きます。<b>ミスの学習</b>は、オンのとき、または会社のサーバーがあるときに使えます。</p>
     <div class="row" id="aiTestRow" style="margin-top:8px"><button id="aiTest" class="sm" hidden>この画面で接続テスト</button><a id="aiHandoff" class="bm" target="_blank" rel="noopener noreferrer" href="#" hidden>🔑 AIの窓にキーを登録する</a><button id="aiOpenHelper" class="sm">AIの窓を開いて確認</button><button id="aiAddIntro" class="sm">本文の先頭に {ai_intro} を追加</button></div>
     <div class="msg" id="aiMsg"></div>
     <p class="hint" id="aiSandboxNote" style="margin:6px 0 0">※この画面は claude.ai の中にあるため、ここに入れたキーはそのままではAIの窓から使えません。<b>いちばん確実な方法</b>: 相手のフォームのページでブックマークを押すと開く「AIの窓」の欄に、キーを貼って「保存して接続を確認」を押してください(このパソコンで1回だけ)。または、キーを「保存」したあと「🔑 AIの窓にキーを登録する」を押し、開いた窓で「このキーを保存する」を押します。</p>
