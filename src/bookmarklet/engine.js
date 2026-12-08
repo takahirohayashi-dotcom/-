@@ -267,7 +267,11 @@ function openHelper() {
   var org = helperOrigin();
   window.addEventListener("message", function (ev) {
     if (ev.origin !== org || ev.source !== HELPER || !ev.data || typeof ev.data !== "object") return;
-    if (ev.data.t === "ff-ready" && helperReady && helperReady.resolve) helperReady.resolve(true);
+    if (ev.data.t === "ff-ready" && helperReady && helperReady.resolve) {
+      // 開いていたAIの窓が古い版なら、新しい版を読み込み直してから使う(1回だけ)
+      if (AI.hv && ev.data.ver !== AI.hv && !helperReady.reloaded) { helperReady.reloaded = true; try { HELPER.location.replace(AI.helper); } catch (err) { /* noop */ } return; }
+      helperReady.resolve(true);
+    }
     if (ev.data.t === "ff-res" && helperWait[ev.data.id]) { helperWait[ev.data.id](ev.data); delete helperWait[ev.data.id]; }
   });
   helperReady = {};

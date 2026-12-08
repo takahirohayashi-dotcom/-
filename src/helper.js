@@ -123,7 +123,7 @@
     var d = ev.data;
     if (!d || typeof d !== "object" || !ev.source || !/^https?:\/\//.test(ev.origin)) return;
     var reply = function (o) { try { ev.source.postMessage(Object.assign({ t: "ff-res", id: d.id }, o), ev.origin); } catch (e) { /* noop */ } };
-    if (d.t === "ff-hello") { try { ev.source.postMessage({ t: "ff-ready", n: d.n, ver: 1 }, ev.origin); } catch (e) { /* noop */ } return; }
+    if (d.t === "ff-hello") { try { ev.source.postMessage({ t: "ff-ready", n: d.n, ver: typeof HELPER_VER === "string" ? HELPER_VER : 1 }, ev.origin); } catch (e) { /* noop */ } return; }
     if (d.t !== "ff-req" || typeof d.fn !== "string" || !Object.prototype.hasOwnProperty.call(ALLOWED, d.fn) || typeof d.id !== "string" || d.id.length > 80) return;
     // 使いすぎ防止(相手のページが勝手に大量に頼んでも、無料枠を食い尽くさない)
     if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
@@ -147,5 +147,5 @@
     bc.postMessage({ t: "new", at: born });
   } catch (e) { /* noop */ }
   // 開いた直後: 開いたページへ「準備できた」と知らせ、フォームの画面へ戻す
-  try { if (window.opener) { window.opener.postMessage({ t: "ff-ready", ver: 1 }, "*"); window.opener.focus(); } } catch (e) { /* noop */ }
+  try { if (window.opener) { window.opener.postMessage({ t: "ff-ready", ver: typeof HELPER_VER === "string" ? HELPER_VER : 1 }, "*"); window.opener.focus(); } } catch (e) { /* noop */ }
 })();

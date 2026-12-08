@@ -27,7 +27,8 @@
   <ul id="log"></ul>
   <p class="sub">この窓は開いたままにしておくと、次からすぐ使えます(最小化してOK)。Geminiのキーはこの窓の中だけで使い、相手のサイトには渡しません。</p>
 </main>
-<script>/* Gemini への接続(「AIの窓」ai.html の中だけで使う。キーはこのページの外へは出ない) */
+<script>var HELPER_VER = "84c0c1af";
+/* Gemini への接続(「AIの窓」ai.html の中だけで使う。キーはこのページの外へは出ない) */
 var GEMINI = (function () {
   var MODELS_DEFAULT = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"];
   // Gemini のエラー内容から、利用者に分かる理由を作る
@@ -292,7 +293,7 @@ return { company: company, choose: choose, classify: classify, judge: judge, int
     var d = ev.data;
     if (!d || typeof d !== "object" || !ev.source || !/^https?:\/\//.test(ev.origin)) return;
     var reply = function (o) { try { ev.source.postMessage(Object.assign({ t: "ff-res", id: d.id }, o), ev.origin); } catch (e) { /* noop */ } };
-    if (d.t === "ff-hello") { try { ev.source.postMessage({ t: "ff-ready", n: d.n, ver: 1 }, ev.origin); } catch (e) { /* noop */ } return; }
+    if (d.t === "ff-hello") { try { ev.source.postMessage({ t: "ff-ready", n: d.n, ver: typeof HELPER_VER === "string" ? HELPER_VER : 1 }, ev.origin); } catch (e) { /* noop */ } return; }
     if (d.t !== "ff-req" || typeof d.fn !== "string" || !Object.prototype.hasOwnProperty.call(ALLOWED, d.fn) || typeof d.id !== "string" || d.id.length > 80) return;
     // 使いすぎ防止(相手のページが勝手に大量に頼んでも、無料枠を食い尽くさない)
     if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
@@ -316,7 +317,7 @@ return { company: company, choose: choose, classify: classify, judge: judge, int
     bc.postMessage({ t: "new", at: born });
   } catch (e) { /* noop */ }
   // 開いた直後: 開いたページへ「準備できた」と知らせ、フォームの画面へ戻す
-  try { if (window.opener) { window.opener.postMessage({ t: "ff-ready", ver: 1 }, "*"); window.opener.focus(); } } catch (e) { /* noop */ }
+  try { if (window.opener) { window.opener.postMessage({ t: "ff-ready", ver: typeof HELPER_VER === "string" ? HELPER_VER : 1 }, "*"); window.opener.focus(); } } catch (e) { /* noop */ }
 })();
 </script>
 </body>

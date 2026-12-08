@@ -70,11 +70,12 @@ function preview() {
 let BM_VER = "";
 // AIの窓のURL: GitHub Pages などで開いているときは同じ場所の ai.html、claude.ai の中では公開版の ai.html
 function helperUrl() {
-  // 公開版(または手元の確認用サーバー)で開いているときだけ同じ場所の ai.html。それ以外(claude.ai など)は公開版の ai.html
-  const pub = window.__HELPER_URL || "";
+  // 公開版(または手元の確認用サーバー)で開いているときだけ同じ場所の ai.html。それ以外(claude.ai など)は公開版の ai.html。
+  // 末尾の ?v= は AIの窓の版(ブラウザに残った古い版を使わないため)
+  const pub = window.__HELPER_URL || "", v = window.__HELPER_VER ? "?v=" + window.__HELPER_VER : "";
   let pubOrigin = ""; try { pubOrigin = new URL(pub).origin; } catch (_) { /* noop */ }
-  if (location.origin === pubOrigin || /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { try { return new URL("ai.html", location.href).href; } catch (_) { /* noop */ } }
-  return pub;
+  if (location.origin === pubOrigin || /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { try { return new URL("ai.html", location.href).href + v; } catch (_) { /* noop */ } }
+  return pub ? pub + v : "";
 }
 // AIの窓が別の場所(公開版)にあるとき(claude.ai 版など): キーをAIの窓へ1回だけ受け渡すリンク。
 // キーは URL の # 以降に載せる(サーバーには送られない)。AIの窓は受け取るとすぐ URL から消し、本人が「保存する」を押したときだけ保存する
@@ -92,7 +93,7 @@ function buildBookmarklet() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
   // AIと学習は「AIの窓」(ツールと同じサイトの ai.html)が受け持つ。ブックマークにはキーも合言葉も入れない
-  if (ai.useHelper !== false) cfg.ai = { helper: helperUrl(), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, learn: true, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  if (ai.useHelper !== false) cfg.ai = { helper: helperUrl(), hv: window.__HELPER_VER || "", classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, learn: true, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
   // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
   let h = 2166136261; const src = BM_MIN + JSON.stringify(cfg);
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
