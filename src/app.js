@@ -79,7 +79,7 @@ function buildBookmarklet() {
   let h = 2166136261; const src = BM_MIN + JSON.stringify(cfg);
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
   cfg.v = h.toString(36).slice(-4).toUpperCase(); BM_VER = cfg.v;
-  return "javascript:" + encodeURIComponent(BM_MIN + ";window.__FFB(" + JSON.stringify(cfg) + ");delete window.__FFB;void 0;");
+  return "javascript:" + encodeURIComponent(BM_MIN.replace("__FF_CFG__", () => JSON.stringify(cfg)) + "void 0;");
 }
 function refreshBookmarklet() {
   if (!BM_MIN) return;
@@ -315,6 +315,13 @@ async function init() {
       if (!r.ok) return say("aiMsg", "サーバーがエラーを返しました(" + r.status + ")。管理者に確認してください", "err");
       const j = await r.json(); say("aiMsg", "接続できました(" + (j.who || "") + " さん)", "good");
     } catch (_) { say("aiMsg", "このページからは接続テストできませんでした(ページの設定で外部への通信が止められている場合があります)。保存してブックマークを作り直し、実際のフォームで試してください", ""); }
+  };
+  // 共用のパソコンを使い終わったときなど: このブラウザに保存した内容をすべて消す(2回押しで確定)
+  $("wipeBtn").onclick = () => {
+    const b = $("wipeBtn");
+    if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "本当に消す(もう一度押す)"; setTimeout(() => { delete b.dataset.armed; b.textContent = "このブラウザに保存したデータをすべて消す(設定・キー・リスト・結果)"; }, 5000); return; }
+    try { ["ff_settings", "ff_leads", "ff_results"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
+    location.reload();
   };
   $("saveBtn").onclick = () => saveSettings(); $("previewBtn").onclick = preview;
   $("bmLink").onclick = e => { e.preventDefault(); say("bmMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };

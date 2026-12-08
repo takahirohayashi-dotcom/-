@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!--CSP-->
 <title>フォーム自動入力ツール</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --sub:#667085; --line:#e3e6ec; --acc:#2f5bea; --ok:#1a7f4b; --warn:#b45309; --bad:#c0362c; }
@@ -100,6 +102,7 @@
   </details>
   <div class="row"><button class="primary" id="saveBtn">設定を保存</button><button id="previewBtn">本文プレビュー</button></div>
   <div class="msg" id="setMsg"></div>
+  <div class="row"><button class="sm" id="wipeBtn">このブラウザに保存したデータをすべて消す(設定・キー・リスト・結果)</button></div>
   <div class="pv" id="pv" hidden></div>
 </details>
 
