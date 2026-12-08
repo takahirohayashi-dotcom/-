@@ -42,6 +42,21 @@ async function underLimit(env, who) {
   } catch (e) { return true; }   // KVの無料枠を超えたときなどは、止めずに通す
 }
 
+// Google検索つき(無料枠で検索が使えるのは Gemini 2.5 系だけ)
+async function geminiSearch(env, prompt) {
+  for (const model of ["gemini-2.5-flash-lite", "gemini-2.5-flash"]) {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0, maxOutputTokens: 4096 } }),
+    });
+    if (r.status === 404) continue;
+    if (!r.ok) throw new Error("gemini " + r.status);
+    const d = await r.json(), c = d && d.candidates && d.candidates[0], gm = (c && c.groundingMetadata) || {};
+    return { text: ((c && c.content && c.content.parts) || []).filter(p => p && typeof p.text === "string" && !p.thought).map(p => p.text).join(""),
+      chunks: (gm.groundingChunks || []).map(x => (x && x.web) || {}), supports: (gm.groundingSupports || []).map(x => ({ text: (x && x.segment && x.segment.text) || "", n: ((x && x.groundingChunkIndices) || []).length })) };
+  }
+  throw new Error("no model");
+}
 async function gemini(env, prompt, schema) {
   const model = env.MODEL || "gemini-3.5-flash-lite";
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -116,7 +131,7 @@ export default {
     }
     if (path !== "/ping" && !env.GEMINI_API_KEY) return json({ error: "no_key" }, 500);
     const call = (p, sch) => gemini(env, p, sch);
-    const fn = { "/classify": b => AICORE.classify(call, b), "/judge": b => AICORE.judge(call, b), "/intro": b => AICORE.intro(call, b), "/choose": b => AICORE.choose(call, b), "/company": b => AICORE.company(call, b), "/ping": async () => ({ ok: true, who, memory: !!env.KV, ai: !!env.GEMINI_API_KEY }) }[path];
+    const fn = { "/classify": b => AICORE.classify(call, b), "/judge": b => AICORE.judge(call, b), "/intro": b => AICORE.intro(call, b), "/choose": b => AICORE.choose(call, b), "/company": b => AICORE.company(call, b), "/websearch": b => AICORE.websearch(p => geminiSearch(env, p), b), "/ping": async () => ({ ok: true, who, memory: !!env.KV, ai: !!env.GEMINI_API_KEY }) }[path];
     if (!fn) return json({ error: "not_found" }, 404);
     if (path !== "/ping" && !(await underLimit(env, who))) return json({ error: "limit" }, 429);
     try { return json(await fn(b)); } catch (e) { return json({ error: "upstream" }, 502); }

@@ -28,7 +28,7 @@ function collectSettings() {
   document.querySelectorAll("[data-k]").forEach(i => { s.sender[i.dataset.k] = i.value.trim(); });
   s.subject = $("subject").value.trim(); s.message = $("message").value;
   s.inquiry_type_prefer = $("prefer").value.replace(/、/g, ",").split(",").map(x => x.trim()).filter(Boolean);
-  s.ai = { angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
+  s.ai = { web: $("aiWeb").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
   return s;
 }
 function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
@@ -71,8 +71,8 @@ let BM_VER = "";
 function buildBookmarklet() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
-  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
-  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) };
+  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false };
+  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false };
   // 会社のサーバー(URL+合言葉)があれば、社内で共有する学習にも使う(自分のキー方式でも)
   if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.mem = { url: ai.url.replace(/\/+$/, ""), token: ai.token };
   // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
@@ -262,7 +262,7 @@ async function init() {
   document.querySelectorAll("[data-k]").forEach(i => { i.value = SETTINGS.sender[i.dataset.k] || ""; });
   $("subject").value = SETTINGS.subject; $("message").value = SETTINGS.message; $("prefer").value = SETTINGS.inquiry_type_prefer.join(", ");
   SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" }, SETTINGS.ai || {});
-  $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
+  $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiWeb").checked = SETTINGS.ai.web !== false; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
   $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiModel").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
   $("aiUrl").value = SETTINGS.ai.url; $("aiToken").value = SETTINGS.ai.token; $("aiClassify").checked = !!SETTINGS.ai.classify; $("aiJudge").checked = !!SETTINGS.ai.judge; $("aiIntro").checked = !!SETTINGS.ai.intro;
   $("aiWorkerCode").value = window.__WORKER || "";

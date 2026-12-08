@@ -89,5 +89,31 @@ async function company(call, b) {
   return { name: s };
 }
 
-return { company: company, choose: choose, classify: classify, judge: judge, intro: intro, KINDS: KINDS };
+// 6) 相手のサイトで見つからなかったとき: Google検索(Geminiの検索機能)で、相手の会社の協賛・スポンサー活動を探す。
+//    search(prompt) は {text, chunks:[{title,uri}], supports:[{text, n}]} を返す。検索の裏付けがない答えは使わない
+async function websearch(search, b) {
+  const company = clip(b.company, 60), host = clip(b.host, 80);
+  if (company.replace(/株式会社|有限会社|合同会社|\(株\)|（株）|\s/g, "").length < 2) return { fact: "" };
+  const prompt = "Google検索で調べてください。会社「" + company + "」" + (host ? "(Webサイト: " + host + ")" : "") +
+    " が協賛・スポンサー・特別協賛・オフィシャルパートナー・冠スポンサー・タイアップしているイベント、スポーツ大会、祭り、展示会、番組などを探してください。\n" +
+    "検索結果の中で、この会社自身のことだとはっきり分かる、できるだけ新しいものを1つだけ選んでください。社名が似ている別の会社の情報は使わないでください。推測はしないでください。\n" +
+    "次のJSONだけで答えてください(説明文は不要): {\"found\": true または false, \"fact\": \"(例)大阪マラソン2027のオフィシャルスポンサー(40字以内・検索結果の表記どおり)\", \"event\": \"イベント・大会などの名前\", \"source\": \"出典のサイト名\"}。見つからなければ found は false、他は空文字。";
+  const r = await search(prompt);
+  let o = {};
+  try { const t = String(r && r.text || ""), a = t.indexOf("{"), z = t.lastIndexOf("}"); o = JSON.parse(t.slice(a, z + 1)); } catch (e) { return { fact: "" }; }
+  const fact = clip(o.fact, 60), ev = clip(o.event, 60), src = clip(o.source, 40);
+  const chunks = (r && Array.isArray(r.chunks)) ? r.chunks : [], supports = (r && Array.isArray(r.supports)) ? r.supports : [];
+  if (!o.found || fact.length < 4 || ev.length < 2) return { fact: "" };
+  if (!/協賛|スポンサー|パートナー|サポーター|冠|タイアップ|コラボ|後援|特別協力|サプライヤー|ネーミングライツ/.test(fact)) return { fact: "" };
+  if (/https?:|www\.|@|[<>{}]/.test(fact + ev)) return { fact: "" };
+  // 作り話を防ぐ: 実際に検索が行われ、イベント名が検索結果に裏付けられた文の中に出てくること
+  if (!chunks.length) return { fact: "" };
+  const evCore = ev.replace(/[\s　「」『』]/g, "").slice(0, 12);
+  const backed = supports.some(x => x && x.n > 0 && String(x.text || "").replace(/[\s　「」『』]/g, "").indexOf(evCore.slice(0, Math.min(6, evCore.length))) >= 0);
+  if (!backed) return { fact: "" };
+  const site = clip(src || (chunks[0] && chunks[0].title) || "", 40);
+  return { fact: fact.indexOf(ev.slice(0, 4)) >= 0 ? fact : (ev + "の" + fact).slice(0, 60), source: site };
+}
+
+return { websearch: websearch, company: company, choose: choose, classify: classify, judge: judge, intro: intro, KINDS: KINDS };
 })();

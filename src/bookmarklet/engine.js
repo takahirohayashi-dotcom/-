@@ -13,6 +13,7 @@ function readLead() {
     // 引き継いだ書き出し文は、埋め込みフォームへの移動のときだけ・URLや記号を含まないものだけ使う
     if (lead.i && (!lead.e || typeof lead.i !== "string" || lead.i.length > 140 || /https?:|www\.|@|[<>{}]/.test(lead.i))) { delete lead.i; delete lead.f; delete lead.k; }
     if (lead.f) lead.f = String(lead.f).slice(0, 40);
+    if (lead.w) lead.w = String(lead.w).replace(/[<>{}]|https?:/g, "").slice(0, 40);
     window.__ffLead = lead;
     try { var rest = location.hash.replace(/([#&])ff=[^&]*&?/, "$1").replace(/[#&]$/, ""); history.replaceState(null, "", location.pathname + location.search + (rest && rest !== "#" ? rest : "")); } catch (e) { /* noop */ }
     return lead;
@@ -217,7 +218,7 @@ function formFrame() {
 }
 function leadHash(c, hi) {   // 埋め込みフォームのページへ、相手の会社名・調べた書き出し文などを引き継ぐ(e=1: 埋め込みから移ってきた印)
   var o = { c: c || "", u: location.href, e: 1, r: (lead && lead.r) || {} };
-  if (hi && hi.intro) { o.i = hi.intro; o.k = hi.kind; o.f = hi.fact; o.p = hi.pages; } else if (lead && lead.i) { o.i = lead.i; o.k = lead.k; o.f = lead.f; o.p = lead.p; }
+  if (hi && hi.intro) { o.i = hi.intro; o.k = hi.kind; o.f = hi.fact; o.p = hi.pages; if (hi.web) o.w = String(hi.web).slice(0, 40); } else if (lead && lead.i) { o.i = lead.i; o.k = lead.k; o.f = lead.f; o.p = lead.p; o.w = lead.w; }
   var b64 = btoa(unescape(encodeURIComponent(JSON.stringify(o))));
   return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -360,6 +361,34 @@ function namedOnPage(name, g) {
   var c = core(name); if (c.length < 2) return false;
   return core([g.title, g.site_name, g.copyright, g.h1, (D.body && D.body.innerText || "").slice(0, 20000)].join(" ")).indexOf(c) >= 0;
 }
+// Google検索つきでGeminiに聞く(無料枠で検索が使えるのは Gemini 2.5 系だけ。1日500回まで)
+var webFail = "";
+function geminiSearch(prompt) {
+  var models = ["gemini-2.5-flash-lite", "gemini-2.5-flash"], i = 0;
+  function go() {
+    var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 40000);
+    return safeFetch("https://generativelanguage.googleapis.com/v1beta/models/" + models[i] + ":generateContent", {
+      method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-goog-api-key": AI.key },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0, maxOutputTokens: 4096 } })
+    }).then(function (r) {
+      clearTimeout(tm);
+      if (r.status === 404 && i + 1 < models.length) { i++; return go(); }
+      if (!r.ok) return r.text().then(function (tx) { webFail = r.status === 429 ? "Web検索の無料枠(1日500回)に達しました" : r.status === 404 || r.status === 403 ? "このキーではWeb検索が使えませんでした" : "Web検索でエラーが出ました(" + r.status + ")"; return null; });
+      return r.json().then(function (d) {
+        var c = d && d.candidates && d.candidates[0], gm = (c && c.groundingMetadata) || {};
+        var text = ((c && c.content && c.content.parts) || []).filter(function (p) { return p && typeof p.text === "string" && !p.thought; }).map(function (p) { return p.text; }).join("");
+        return { text: text, chunks: (gm.groundingChunks || []).map(function (x) { return (x && x.web) || {}; }),
+          supports: (gm.groundingSupports || []).map(function (x) { return { text: (x && x.segment && x.segment.text) || "", n: (x && x.groundingChunkIndices || []).length }; }) };
+      });
+    }, function () { clearTimeout(tm); webFail = "Web検索に接続できませんでした"; return null; });
+  }
+  return go();
+}
+function aiWebSearch(company) {
+  if (!AI) return Promise.resolve(null);
+  if (AI.key) return AICORE.websearch(geminiSearch, { company: company, host: location.hostname }).catch(function () { return null; });
+  return aiCall("/websearch", { company: company, host: location.hostname });   // 会社のサーバー経由
+}
 function aiCall(path, body) {
   if (!AI) return Promise.resolve(null);
   if (AI.key) { var f = AICORE[path.replace("/", "")]; return f ? f(geminiDirect, body).catch(function () { return null; }) : Promise.resolve(null); }
@@ -464,7 +493,17 @@ async function researchIntro(company) {
   toast(["相手の会社の取り組み(協賛・イベントなど)を調べています…"], "ok");
   var cf = await companyFacts(function (n) { toast(["相手の会社の取り組み(協賛・イベントなど)を調べています…(" + n + "ページ目まで)"], "ok"); });
   var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "" });
-  return { intro: ir && ir.intro || "", kind: ir && ir.kind || "none", fact: ir && ir.fact || "", ok: !!ir, pages: cf.pages };
+  if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", ok: true, pages: cf.pages };
+  // 相手のサイトで見つからなかったら、「株式会社〇〇 協賛」のようにWeb検索で探す
+  if (AI.web !== false && company) {
+    toast(["相手のサイトで見つからなかったので、Web検索で協賛などを探しています…"], "ok");
+    var ws = await aiWebSearch(company);
+    if (ws && ws.fact) {
+      var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "" });
+      if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, ok: true, pages: cf.pages, web: ws.source || "Web検索" };
+    }
+  }
+  return { intro: "", kind: "none", fact: "", ok: !!ir, pages: cf.pages, webTried: AI.web !== false && !!company };
 }
 function homeDigest() {   // 相手サイトのトップページ(同じサイト内なので取得できる)から、会社の説明を読む
   var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 5000);
@@ -546,9 +585,10 @@ if (aiForm) aiNotes.push("ツールのルールではフォームと判断でき
 if (AI && (AI.classify || AI.judge || (AI.intro && usesIntro))) toast(["AIに確認しています…"], "ok");
 var introText = "";
 if (AI && AI.intro && usesIntro) {
-  var rI = lead && lead.i ? { intro: lead.i, kind: lead.k || "none", fact: lead.f || "", ok: true, pages: lead.p || 0, carried: true } : await researchIntro(company);
-  if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + (rI.carried ? "元のサイトで調べた内容・" : "") + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
-  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)から、書き出し文に使える具体的な取り組みが見つかりませんでした" + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  var rI = lead && lead.i ? { intro: lead.i, kind: lead.k || "none", fact: lead.f || "", ok: true, pages: lead.p || 0, carried: true, web: lead.w || "" } : await researchIntro(company);
+  if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
+  else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + (rI.carried ? "元のサイトで調べた内容・" : "") + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
+  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + "で、書き出し文に使える具体的な取り組みが見つかりませんでした" + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
 }
 if (companyNote) aiNotes.push(companyNote);
 var lv = Object.assign({}, row, { _company: company, ai_intro: introText });

@@ -72,7 +72,9 @@
       無料のキーでは、送った内容がGoogleのサービス改善に使われることがあります(そのため公開情報だけを送る作りにしています)。</div>
     <div class="row" style="margin:8px 0 0"><label class="chk"><input type="checkbox" id="aiClassify"> 入力欄・必須の選択肢をAIで判断</label>
       <label class="chk"><input type="checkbox" id="aiJudge"> 「このリンクは違うかも」をAIで判断</label>
-      <label class="chk"><input type="checkbox" id="aiIntro"> 本文の <code>{ai_intro}</code> に相手に合わせた1文を入れる</label></div>
+      <label class="chk"><input type="checkbox" id="aiIntro"> 本文の <code>{ai_intro}</code> に相手に合わせた1文を入れる</label>
+      <label class="chk"><input type="checkbox" id="aiWeb"> 相手のサイトで見つからないときは、Web検索(「株式会社〇〇 協賛」など)でも探す</label></div>
+    <p class="hint" style="margin:2px 0 0">Web検索は Gemini の検索機能を使います(無料のキーで1日500回まで。送るのは相手の会社名とサイトのアドレスだけ)。検索で見つけた内容は通知に出典を出すので、必ず確認してください。請求先を登録したキーでは、上限を超えると料金がかかることがあります。</p>
     <p class="hint" id="aiIntroHint" style="margin:4px 0 0"></p>
     <label>書き出し文の方向性(AIが相手の協賛・イベント・地域活動などを調べて、この方向で1文を作ります)<input id="aiAngle" placeholder="例: イベントへの協賛・タイアップのご提案"></label>
     <label>調べても使える取り組みが見つからなかったときの書き出し文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>
