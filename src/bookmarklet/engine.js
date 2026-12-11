@@ -343,6 +343,27 @@ function memPost(path, body) {
 }
 var memFail = "";
 function memLoad() { return memPost("/memory", {}).then(function (j) { return (j && j.mem && typeof j.mem === "object") ? j.mem : {}; }); }
+// 入力のやり直し: 前の計画で入れた値と新しい計画の値が違う欄だけを直す。人が書き換えた欄(今の値が前に入れた値と違う)は触らない
+function reconcile(oldPlan, newPlan) {
+  var oldV = {}, newIdx = {}, changed = [], edited = false;
+  oldPlan.actions.forEach(function (a) { if (a.op === "fill") oldV[a.idx] = a.value; });
+  newPlan.actions.forEach(function (a) {
+    newIdx[a.idx] = 1;
+    var el = best.doc.querySelector('[data-aff="' + a.idx + '"]'); if (!el) return;
+    if (a.op !== "fill") { if (oldV[a.idx] == null) changed.push(a); return; }
+    if (oldV[a.idx] == null) { if (!el.value) changed.push(a); return; }   // 新しく分かった欄(空のときだけ入れる)
+    if (oldV[a.idx] === a.value) return;
+    if (String(el.value) !== String(oldV[a.idx])) { edited = true; return; }
+    changed.push(a);
+  });
+  // 前は入れたが、新しい計画では入れない欄(例: 別の欄が本文だと分かった)は、人が触っていなければ空に戻す
+  Object.keys(oldV).forEach(function (k) {
+    if (newIdx[k]) return; var el = best.doc.querySelector('[data-aff="' + k + '"]');
+    if (el && String(el.value) === String(oldV[k])) changed.push({ idx: +k, op: "fill", value: "" });
+  });
+  applyActions(best.doc, changed);
+  return { changed: changed.filter(function (a) { return a.value !== ""; }), edited: edited };
+}
 function fieldForAI(f) { return { i: f.idx, type: f.type, label: f.label, name: f.name, placeholder: f.placeholder, options: (f.options || []).slice(0, 12).map(function (o) { return o.t; }) }; }
 // 相手の会社名の手がかり(サイト名・著作権表記・タイトル・見出し)
 function companyHints() {
@@ -625,11 +646,9 @@ if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
   }
 }
 if (Object.keys(aiKinds).length > nBefore) {
-  var plan2 = FC.planFill(best.fields, values, CFG, aiKinds), done1 = {};
-  plan.actions.forEach(function (a) { done1[a.idx] = 1; });
-  var add = plan2.actions.filter(function (a) { if (done1[a.idx]) return false; var el = best.doc.querySelector('[data-aff="' + a.idx + '"]'); return el && (a.op !== "fill" || !el.value); });
-  applyActions(best.doc, add);
-  var fx2 = fixInvalid(best.doc, add); fx.fixed = fx.fixed.concat(fx2.fixed); fx.bad = fx.bad.concat(fx2.bad);
+  // AIの判断を足して全体を計算し直し、最初の入力と違うところだけ直す(件名欄が見つかったら本文の先頭の件名を外す、など)
+  var plan2 = FC.planFill(best.fields, values, CFG, aiKinds), rc = reconcile(plan, plan2);
+  var fx2 = fixInvalid(best.doc, rc.changed); fx.fixed = fx.fixed.concat(fx2.fixed); fx.bad = fx.bad.concat(fx2.bad);
   plan = plan2;
 }
 if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空のままなら、AIに「営業として無難な選択肢」を選ばせる(選択肢の文言だけを送る)
@@ -664,15 +683,8 @@ if (introPending) {
   else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
   else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + "で、書き出し文に使える具体的な取り組みが見つかりませんでした" + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
   if (introText) {
-    var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, CFG, aiKinds), oldV = {}, edited = false;
-    plan.actions.forEach(function (a) { if (a.op === "fill") oldV[a.idx] = a.value; });
-    var upd = plan3.actions.filter(function (a) {
-      if (a.op !== "fill" || oldV[a.idx] == null || oldV[a.idx] === a.value) return false;
-      var el = best.doc.querySelector('[data-aff="' + a.idx + '"]'); if (!el) return false;
-      if (String(el.value) !== String(oldV[a.idx])) { edited = true; return false; }
-      return true;
-    });
-    applyActions(best.doc, upd);
+    var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, CFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;
+    plan = plan3;
     if (edited) aiNotes.push("本文が書き換えられていたため、書き出し文は入れませんでした(入れる場合は次の文を使ってください:「" + introText + "」)");
     values = values3;
   }
