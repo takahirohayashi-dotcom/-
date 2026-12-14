@@ -23,6 +23,7 @@ src/bookmarklet/engine.js  ブックマークの本体(相手のページで動�
 src/lib/formcore.js        入力欄の判定と入力計画(画面とブックマークで共用)
 src/lib/aicore.js          AIへの指示と答えの検証(ブックマークとサーバーで共用)
 src/team_templates.json    会社共通の本文テンプレ
+extension/                 Chrome拡張(作業タブ1つで次々に自動入力)。engine.js と manifest.json は build.py が作る
 worker/worker.src.js       会社のサーバー(Cloudflare Worker)のもと → worker/worker.js
 tests/test_worker.mjs      サーバーのテスト
 ```

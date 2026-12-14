@@ -20,6 +20,26 @@ subprocess.run(["npx", "--yes", "terser", "build/bookmarklet.full.js", "--compre
 bm = rd("build/bookmarklet.min.js")
 assert bm.count("__FF_CFG__") == 1, "設定の差し込み位置が見つかりません"
 
+# 1b) Chrome拡張(extension/): 同じエンジンを、相手のページから見えない場所(拡張の隔離された環境)で動かす
+import hashlib
+ENGINE_VER = hashlib.sha256((core + ai + engine).encode("utf-8")).hexdigest()[:6]
+ext_engine = ("/* 自動生成(build.py)。直接編集しないでください。ツールのブックマークと同じ入力エンジンです */\n"
+              "window.__ffRun = async function (CFG) {\nvar module = { exports: {} };\n" + core + "\n;var FC = module.exports;\n" + ai + "\n" + engine + "\n};\n")
+wr("extension/engine.js", ext_engine)
+manifest = {
+  "manifest_version": 3, "name": "フォーム入力アシスト", "version": "1.0.0", "version_name": "1.0.0 E-" + ENGINE_VER,
+  "description": "営業リストの問い合わせフォームを、作業タブ1つで次々に開いて自動入力します(送信はご自身で)。",
+  "minimum_chrome_version": "116",
+  "permissions": ["scripting", "storage", "sidePanel"],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "background.js"},
+  "side_panel": {"default_path": "sidepanel.html"},
+  "action": {"default_title": "フォーム入力アシスト(サイドパネルを開く)", "default_icon": {"16": "icon16.png", "48": "icon48.png", "128": "icon128.png"}},
+  "icons": {"16": "icon16.png", "48": "icon48.png", "128": "icon128.png"},
+  "content_scripts": [{"matches": ["https://takahirohayashi-dotcom.github.io/-/*"], "js": ["bridge.js"], "run_at": "document_start"}],
+}
+wr("extension/manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+
 # 2) 会社のサーバー(Cloudflare Worker)
 worker = rd("worker/worker.src.js").replace("//AICORE_HERE\n", ai)
 wr("worker/worker.js", worker)
@@ -27,7 +47,7 @@ wr("worker/worker.js", worker)
 # 3) 公開ページ(index.html は1ファイルで完結)
 j = lambda o: json.dumps(o, ensure_ascii=False).replace("<", "\\u003c")
 team = json.loads(rd("src/team_templates.json"))
-inline = ("<script>window.__BM_MIN = " + j(bm) + ";\nwindow.__TEAM = " + j(team) + ";\nwindow.__WORKER = " + j(worker) + ";</script>\n"
+inline = ("<script>window.__BM_MIN = " + j(bm) + ";\nwindow.__ENGINE_VER = " + j(ENGINE_VER) + ";\nwindow.__TEAM = " + j(team) + ";\nwindow.__WORKER = " + j(worker) + ";</script>\n"
           "<script>\n" + core.replace("</script", "<\\/script") + "\n</script>\n<script>\n" + rd("src/app.js").replace("</script", "<\\/script") + "\n</script>")
 page = rd("src/index.html").replace("/*INLINE_SCRIPTS*/", inline)
 # GitHub Pages 版: 外部への通信先を、Gemini・Googleスプレッドシート・会社のサーバー(workers.dev)だけに限る
@@ -36,4 +56,5 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline
        "form-action 'none'; base-uri 'none'; object-src 'none'")
 wr("index.html", page.replace("<!--CSP-->", '<meta http-equiv="Content-Security-Policy" content="' + CSP + '">'))
 wr("build/artifact.html", page.replace("<!--CSP-->", ""))   # claude.ai 版(claude.ai 側の仕組みと衝突しないよう CSP なし)
+print(f"extension engine E-{ENGINE_VER}")
 print(f"built: index.html ({os.path.getsize(os.path.join(ROOT,'index.html'))//1024} KB), bookmarklet {len(bm)//1024} KB, worker/worker.js")

@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "フォーム入力アシスト",
+  "version": "1.0.0",
+  "version_name": "1.0.0 E-f1ee87",
+  "description": "営業リストの問い合わせフォームを、作業タブ1つで次々に開いて自動入力します(送信はご自身で)。",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "scripting",
+    "storage",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "フォーム入力アシスト(サイドパネルを開く)",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://takahirohayashi-dotcom.github.io/-/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

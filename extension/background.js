@@ -1,0 +1,179 @@
+/* フォーム入力アシスト: バックグラウンド
+   ・作業タブを1つだけ使い、営業先を次々に開く
+   ・開いたページで入力エンジンを自動で動かす(送信は絶対にしない。送信ボタンは利用者が押す)
+   ・AI(Gemini/会社のサーバー)への通信を中継する。キーや合言葉はここで付けるので、相手のサイトのページには渡らない
+   ・設定はブラウザを閉じると消える場所(storage.session)にだけ置く */
+importScripts("config.js");
+const S = chrome.storage.session;
+const TOOL = self.FF_TOOL_PREFIXES || [];
+const isTool = (u) => typeof u === "string" && TOOL.some((p) => u.startsWith(p));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+chrome.runtime.onInstalled.addListener(() => { chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => { chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {}); });
+
+// 同じ会社のサイトか(www・サブドメインの違いは同じとみなす。co.jp などは3段で比べる)
+function siteOf(u) {
+  try {
+    const h = new URL(u).hostname.toLowerCase().replace(/^www\./, "");
+    if (/^[\d.]+$/.test(h) || h.indexOf(".") < 0) return h;
+    const p = h.split("."), sl = p[p.length - 2], tl = p[p.length - 1];
+    const n = p.length > 2 && tl.length === 2 && /^(co|or|ne|ac|go|ed|lg|gr|ad|com|net|org|gov|edu)$/.test(sl) ? 3 : 2;
+    return p.slice(-n).join(".");
+  } catch (e) { return ""; }
+}
+function leadRaw(u) { const m = String(u || "").match(/#(?:[^#]*&)?ff=([A-Za-z0-9_-]{1,6000})/); return m ? m[1] : ""; }
+function decodeLead(raw) {
+  try { const b = atob(raw.replace(/-/g, "+").replace(/_/g, "/")); const o = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)))); return o && typeof o === "object" ? o : null; } catch (e) { return null; }
+}
+function cleanView(v) {
+  v = v && typeof v === "object" ? v : {};
+  return { label: String(v.label || "").slice(0, 200), url: String(v.url || "").slice(0, 500), live: !!v.live, started: !!v.started, more: !!v.more, finished: !!v.finished };
+}
+function cleanCfg(c) {
+  if (!c || typeof c !== "object" || !c.sender || typeof c.sender !== "object") throw new Error("設定がありません");
+  const j = JSON.stringify(c); if (j.length > 300000) throw new Error("設定が大きすぎます");
+  return JSON.parse(j);
+}
+// 相手のページに渡す設定: キー・合言葉は伏せる(通信はこのバックグラウンドが付けて行う)
+function redact(c) {
+  const p = JSON.parse(JSON.stringify(c)); p.ext = 1;
+  if (p.ai) { if (p.ai.key) p.ai.key = "EXT"; if (p.ai.token) p.ai.token = "EXT"; }
+  if (p.mem && p.mem.token) p.mem.token = "EXT";
+  return p;
+}
+async function addAllowed(tabId) { const { allowTabs = [] } = await S.get("allowTabs"); if (!allowTabs.includes(tabId)) { allowTabs.push(tabId); await S.set({ allowTabs: allowTabs.slice(-50) }); } }
+const notice = (t) => S.set({ notice: String(t || "").slice(0, 300) });
+
+// ---- ページで入力エンジンを動かす
+function runInPage(cfg, raw, auto, expect) {
+  if (expect && location.href.split("#")[0] !== expect) return "moved";   // 待っている間に別のページへ移っていたら動かさない
+  if (auto) { if (window.__ffAutoDone) return "dup"; window.__ffAutoDone = true; }
+  if (raw) { window.__ffLead = null; window.__ffLeadRaw = raw; }
+  if (typeof window.__ffRun !== "function") return "noengine";
+  window.__ffRun(cfg).catch(function (e) { console.warn("[フォーム入力アシスト]", e); });
+  return "ok";
+}
+async function inject(tabId, raw, auto, expect) {
+  const { cfg } = await S.get("cfg");
+  if (!cfg) { await notice("ツールの画面から「▶ 次を開く」を押してください(設定がまだ届いていません)"); return false; }
+  try {
+    await addAllowed(tabId);
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["engine.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, func: runInPage, args: [redact(cfg), raw || null, !!auto, expect || ""] });
+    return true;
+  } catch (e) { await notice("このページでは動かせませんでした(" + String(e && e.message || e).slice(0, 80) + ")"); return false; }
+}
+
+// ---- 作業タブで営業先を開く
+async function openLead(m, toolTab) {
+  const href = String(m.href || "");
+  let u; try { u = new URL(href); } catch (e) { throw new Error("URLが正しくありません"); }
+  if (!/^https?:$/.test(u.protocol) || href.length > 8000 || isTool(href)) throw new Error("開けないURLです");
+  const cfg = cleanCfg(m.cfg), raw = leadRaw(href), lead = raw ? decodeLead(raw) : null;
+  const sites = [siteOf(href)]; if (lead && typeof lead.u === "string") sites.push(siteOf(lead.u));
+  await S.set({ cfg, toolTabId: toolTab.id, view: cleanView(m.view), lead: { raw, sites: sites.filter(Boolean), auto: 0 }, toast: null, notice: "" });
+  const { workTabId } = await S.get("workTabId");
+  let t = null; if (workTabId != null) { try { t = await chrome.tabs.get(workTabId); } catch (e) { t = null; } }
+  if (t && t.id !== toolTab.id) {
+    const same = (t.url || "").split("#")[0] === href.split("#")[0];
+    await chrome.tabs.update(t.id, { url: href, active: true });
+    if (same) await chrome.tabs.reload(t.id);   // 同じページ(#の後ろだけ違う)だと読み込み直されないため
+    try { await chrome.windows.update(t.windowId, { focused: true }); } catch (e) { /* noop */ }
+  } else {
+    t = await chrome.tabs.create({ url: href, active: true, windowId: toolTab.windowId, index: toolTab.index + 1 });
+    await S.set({ workTabId: t.id });
+  }
+  await addAllowed(t.id);
+  return { ok: 1 };
+}
+// 作業タブの読み込みが終わったら自動で入力(営業先のサイト・エンジンが移動したサイトだけ。回数にも上限)
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => { if (info.status === "complete") onComplete(tabId, tab).catch(() => {}); });
+async function onComplete(tabId, tab) {
+  const k = await S.get(["workTabId", "lead", "cfg"]);
+  if (tabId !== k.workTabId || !k.cfg) return;
+  const url = tab.url || "", raw = leadRaw(url);
+  if (!raw || isTool(url) || !/^https?:/.test(url)) return;
+  const lead = k.lead || { sites: [], auto: 0 };
+  if (!(lead.sites || []).includes(siteOf(url))) { await notice("別のサイト(" + siteOf(url) + ")に移動したため、自動入力は止めました。正しいページなら「このページで入力」を押してください"); return; }
+  if ((lead.auto || 0) >= 6) { await notice("自動入力が続いたため止めました。必要なら「このページで入力」を押してください"); return; }
+  lead.auto = (lead.auto || 0) + 1; lead.raw = raw;
+  await S.set({ lead, notice: "" });
+  await sleep(1200);   // 後から表示されるフォームを少し待つ
+  await inject(tabId, null, true, url.split("#")[0]);
+}
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const k = await S.get(["workTabId", "toolTabId", "allowTabs"]);
+  const p = {}; if (tabId === k.workTabId) p.workTabId = null; if (tabId === k.toolTabId) p.toolTabId = null;
+  if ((k.allowTabs || []).includes(tabId)) p.allowTabs = k.allowTabs.filter((x) => x !== tabId);
+  if (Object.keys(p).length) await S.set(p);
+});
+
+// ---- AIへの通信の中継(行き先は Gemini と、設定した会社のサーバーだけ)
+async function relay(m, cfg) {
+  if (!cfg) return { blocked: "nocfg" };
+  const url = String(m.url || ""); let u; try { u = new URL(url); } catch (e) { return { blocked: "url" }; }
+  const h = { "content-type": "application/json" };
+  const ai = cfg.ai || {}, mem = cfg.mem || {};
+  if (u.origin === "https://generativelanguage.googleapis.com" && /^\/v1beta\/models\/[\w.-]+:generateContent$/.test(u.pathname) && !u.search) {
+    if (!ai.key) return { blocked: "nokey" }; h["x-goog-api-key"] = ai.key;
+  } else {
+    const base = [[ai.url, ai.token], [mem.url, mem.token]].find(([b, tk]) => b && tk && /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(b) && url.startsWith(String(b).replace(/\/+$/, "") + "/"));
+    if (!base) return { blocked: "dest" }; h["x-token"] = base[1];
+  }
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 40000);
+  try {
+    const r = await fetch(url, { method: "POST", headers: h, body: typeof m.body === "string" ? m.body.slice(0, 2000000) : "", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: ctl.signal });
+    return { ok: r.ok, status: r.status, text: (await r.text()).slice(0, 4000000) };
+  } catch (e) { return { blocked: "network" }; } finally { clearTimeout(tm); }
+}
+
+// ---- メッセージ
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !m || typeof m.t !== "string") return;
+  handle(m, sender).then((r) => reply(r || { ok: 1 }), (e) => reply({ blocked: String(e && e.message || e).slice(0, 120) }));
+  return true;
+});
+async function handle(m, sender) {
+  const tab = sender.tab, fromPanel = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel.html"));   // 拡張の自分のページ(相手のページの中の仕組みからは名乗れない)
+  if (fromPanel) return panel(m);
+  if (m.t === "app") {   // ツールのページ(橋渡し)から
+    if (!tab || !isTool(sender.url) || sender.frameId !== 0) throw new Error("ツールのページではありません");
+    if (m.kind === "state") { await S.set({ view: cleanView(m.view), toolTabId: tab.id }); return; }
+    if (m.kind === "open") return openLead(m, tab);
+    return;
+  }
+  if (m.t === "fetch" || m.t === "toast" || m.t === "hop") {   // 相手のページで動く入力エンジンから
+    if (!tab || sender.frameId !== 0) throw new Error("tab");
+    const k = await S.get(["allowTabs", "cfg", "workTabId", "lead"]);
+    if (!(k.allowTabs || []).includes(tab.id)) throw new Error("tab");
+    if (m.t === "fetch") return relay(m, k.cfg);
+    if (m.t === "toast") { await S.set({ toast: { tabId: tab.id, kind: String(m.kind || "ok").slice(0, 8), lines: (Array.isArray(m.lines) ? m.lines : []).slice(0, 12).map((l) => String(l).slice(0, 300)) } }); return; }
+    if (m.t === "hop" && tab.id === k.workTabId && k.lead) { const s = siteOf(m.url); if (s && !k.lead.sites.includes(s)) { k.lead.sites.push(s); k.lead.sites = k.lead.sites.slice(-8); await S.set({ lead: k.lead }); } }
+    return;
+  }
+  throw new Error("not allowed");
+}
+// サイドパネルから
+async function panel(m) {
+  if (m.t === "cmd" && /^(next|done|skip|bad|reopen|stop)$/.test(m.cmd)) {
+    const { toolTabId } = await S.get("toolTabId");
+    let ok = false; if (toolTabId != null) { try { await chrome.tabs.sendMessage(toolTabId, { t: "cmd", cmd: m.cmd }); ok = true; } catch (e) { ok = false; } }
+    if (!ok) { await notice("ツールの画面が見つかりません。ツールの画面を開き直して「▶ 次を開く」を押してください"); return { ok: 0 }; }
+    await S.set({ notice: "", toast: null }); return;
+  }
+  if (m.t === "rerun") {
+    const [t] = await chrome.tabs.query({ active: true, windowId: m.windowId });
+    if (!t || !/^https?:/.test(t.url || "")) { await notice("このページでは使えません"); return; }
+    if (isTool(t.url)) { await notice("ここはツールの画面です。営業先のページで押してください"); return; }
+    const k = await S.get(["workTabId", "lead"]);
+    await S.set({ notice: "" });
+    await inject(t.id, t.id === k.workTabId && k.lead ? k.lead.raw : null, false, (t.url || "").split("#")[0]); return;
+  }
+  if (m.t === "showTool") {
+    const { toolTabId } = await S.get("toolTabId");
+    try { const t = await chrome.tabs.update(toolTabId, { active: true }); await chrome.windows.update(t.windowId, { focused: true }); }
+    catch (e) { await chrome.tabs.create({ url: TOOL[0] }); }
+    return;
+  }
+}

@@ -68,7 +68,7 @@ function preview() {
 
 // ================================================================ ブックマークレット
 let BM_VER = "";
-function buildBookmarklet() {
+function bmCfg() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
   if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false };
@@ -79,6 +79,10 @@ function buildBookmarklet() {
   let h = 2166136261; const src = BM_MIN + JSON.stringify(cfg);
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
   cfg.v = h.toString(36).slice(-4).toUpperCase(); BM_VER = cfg.v;
+  return cfg;
+}
+function buildBookmarklet() {
+  const cfg = bmCfg();
   return "javascript:" + encodeURIComponent(BM_MIN.replace("__FF_CFG__", () => JSON.stringify(cfg)) + "void 0;");
 }
 function refreshBookmarklet() {
@@ -192,10 +196,12 @@ function renderCtl(focusPrimary) {
   $("doneEnd").hidden = $("skipEnd").hidden = !(idx >= 0 && tgt == null);
   setLink($("reopenLink"), cur != null ? leadHref(cur) : null);
   $("stopBtn").hidden = !live;
+  if (EXT) extPost({ k: "state", view: extView() });
   if (focusPrimary) { const p = more ? $("doneLink") : (!$("doneEnd").hidden ? $("doneEnd") : null); if (p) p.focus(); }   // Enter で次へ進める
 }
 function onLink(kind, ev) {
-  const s = SETTINGS.sender;
+  const s = SETTINGS.sender, href = ev && ev.currentTarget && ev.currentTarget.getAttribute ? ev.currentTarget.getAttribute("href") : "";
+  if (EXT && ev) ev.preventDefault();
   if (!LEADS.ucol) { ev.preventDefault(); return say("runMsg", "問い合わせURLの列を選んでください", "err"); }
   if (!RUN || RUN.finished) {
     if (!s.email || !(s.company || s.sei)) { ev.preventDefault(); return say("runMsg", "先に「1」の設定で会社名・氏名・メールアドレスを入力して保存してください", "err"); }
@@ -208,9 +214,49 @@ function onLink(kind, ev) {
   say("runMsg", "");
   if (RUN.idx >= 0) { const st = { done: "done", skip: "skipped_by_user", bad: "needs_check" }[kind]; if (st) addResult(RUN.queue[RUN.idx], st); }
   RUN.idx += 1;
+  if (EXT && href) extOpen(href);
   setTimeout(() => { renderTable(); renderCtl(true); }, 0);   // リンク遷移の後に再描画(同期で書き換えると別の行を開いてしまう)
 }
 function endRun(status) { if (!RUN) return; if (RUN.idx >= 0) addResult(RUN.queue[RUN.idx], status); RUN.finished = true; renderTable(); renderCtl(); }
+
+// ================================================================ Chrome拡張(作業タブ1つ・自動入力)との連携
+// 拡張が入っていると、ページの <html> に data-ff-ext が付く。開く・済/スキップの操作は、このページ(同じ窓)の中だけでやり取りする
+let EXT = "";
+function extPost(m) { try { window.postMessage(Object.assign({ ffApp: m.k }, m), location.origin); } catch (_) { /* noop */ } }
+function extView() {
+  const live = !!(RUN && !RUN.finished), cur = live && RUN.idx >= 0 ? RUN.queue[RUN.idx] : null;
+  return { label: $("curCompany").textContent, url: cur != null ? rowInfo(cur).url : "", live, started: !!(live && RUN.idx >= 0), more: !!(live && RUN.queue[RUN.idx + 1] != null), finished: !!(RUN && RUN.finished) };
+}
+function extOpen(href) { if (/^https?:\/\//.test(href || "")) extPost({ k: "open", href, cfg: bmCfg(), view: extView() }); }
+function extCmd(cmd) {
+  if (cmd === "next" || cmd === "done" || cmd === "skip" || cmd === "bad") {
+    const live = !!(RUN && !RUN.finished);
+    if (!live || RUN.idx < 0) { if (!$("nextLink").hidden) $("nextLink").click(); return; }
+    if (cmd === "next") cmd = "done";
+    if (!$(cmd + "Link").hidden) return $(cmd + "Link").click();
+    return endRun({ done: "done", skip: "skipped_by_user", bad: "needs_check" }[cmd]);
+  }
+  if (cmd === "reopen" && !$("reopenLink").hidden) return extOpen($("reopenLink").getAttribute("href"));
+  if (cmd === "stop" && RUN) stopRun();
+}
+function extInit() {
+  const v = document.documentElement.getAttribute("data-ff-ext") || "";
+  if (!/^[\w .:()-]{1,60}$/.test(v)) return;
+  EXT = v;
+  $("extHint").hidden = true;
+  const mine = window.__ENGINE_VER || "", theirs = (v.match(/E-(\w+)/) || [])[1] || "";
+  $("extNote").hidden = false;
+  $("extNote").innerHTML = "🧩 <b>Chrome拡張が有効です</b>: 「▶ 次を開く」で<b>作業タブ1つ</b>に開き、自動で入力します(フォームのないページなら、お問い合わせページへ自動で移動)。済/スキップは右の<b>サイドパネル</b>からも押せます(拡張のアイコンで開きます)。ブックマークは不要です。" +
+    (mine && theirs && mine !== theirs ? "<br><span style=\"color:#b45309\">⚠ 拡張の入力エンジンがこのページより古い版です。拡張を更新してください(拡張の版 " + esc(theirs) + " / ツールの版 " + esc(mine) + ")</span>" : "");
+  window.addEventListener("message", ev => {
+    if (ev.source !== window || ev.origin !== location.origin) return;
+    const d = ev.data; if (!d || typeof d !== "object" || d.ffExt !== "cmd" || typeof d.cmd !== "string") return;
+    extCmd(d.cmd);
+  });
+  // 一覧の「開く」も作業タブで
+  $("tbl").addEventListener("click", ev => { const a = ev.target.closest && ev.target.closest("a.btn"); if (!a || !EXT) return; ev.preventDefault(); extOpen(a.getAttribute("href")); });
+  $("reopenLink").addEventListener("click", ev => { if (!EXT) return; ev.preventDefault(); extOpen($("reopenLink").getAttribute("href")); });
+}
 function stopRun() { RUN = null; renderTable(); renderCtl(); }
 function resultsCsv() {
   const cols = ["timestamp", "company", "url", "status", "note"], q = v => { let t = String(v ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };   // 表計算ソフトで式として実行されないよう、先頭が = + - @ のものは ' を付ける
@@ -344,6 +390,7 @@ async function init() {
   $("limit").oninput = () => renderCtl();
   const leads = LS.get("ff_leads", null);
   if (leads && leads.rows && leads.rows.length) { LEADS = leads; fillColSelects(LEADS.ccol, LEADS.ucol); LEADS.ccol = $("ccol").value; LEADS.ucol = $("ucol").value; selectDefault("unproc"); say("listMsg", `前回のリスト(${LEADS.rows.length}行)を復元しました`, "good"); }
+  extInit();
   renderCtl();
 }
 init();

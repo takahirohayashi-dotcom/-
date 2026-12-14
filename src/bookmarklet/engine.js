@@ -2,10 +2,15 @@
    CFG = {sender, subject, message, inquiry_type_prefer}。サイトが設定を埋め込んで実行する。 */
 var D = document;
 var TOAST_ID = "__ff_toast";
+// Chrome拡張から動かしたとき(CFG.ext)。キーや合言葉はページに渡さず、拡張の裏側(バックグラウンド)が付けて通信する
+var EXT = !!(CFG.ext && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage);
+function extSend(m) { if (!EXT) return; try { chrome.runtime.sendMessage(m).catch(function () {}); } catch (e) { /* 拡張が更新された直後など */ } }
+var AGAIN = EXT ? "開いたら自動で入力します" : "開いたら、もう一度ブックマークを押してください";
 
 function readLead() {
   if (window.__ffLead) return window.__ffLead;
-  var m = location.hash.match(/[#&]ff=([^&]+)/);
+  var m = location.hash.match(/[#&]ff=([^&]+)/), fromHash = !!m;
+  if (!m && EXT && typeof window.__ffLeadRaw === "string") m = [0, window.__ffLeadRaw];   // 拡張の「このページで入力」: 開いた営業先の情報を引き継ぐ
   if (!m) return null;
   try {
     var json = decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))));
@@ -15,7 +20,7 @@ function readLead() {
     if (lead.f) lead.f = String(lead.f).slice(0, 40);
     if (lead.w) lead.w = String(lead.w).replace(/[<>{}]|https?:/g, "").slice(0, 40);
     window.__ffLead = lead;
-    try { var rest = location.hash.replace(/([#&])ff=[^&]*&?/, "$1").replace(/[#&]$/, ""); history.replaceState(null, "", location.pathname + location.search + (rest && rest !== "#" ? rest : "")); } catch (e) { /* noop */ }
+    if (fromHash) try { var rest = location.hash.replace(/([#&])ff=[^&]*&?/, "$1").replace(/[#&]$/, ""); history.replaceState(null, "", location.pathname + location.search + (rest && rest !== "#" ? rest : "")); } catch (e) { /* noop */ }
     return lead;
   } catch (e) { return null; }
 }
@@ -27,7 +32,8 @@ function toast(lines, kind) {
   box.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;" +
     "font:13px/1.6 -apple-system,'Hiragino Sans','Yu Gothic',sans-serif;color:#1d2330;box-shadow:0 6px 24px rgba(0,0,0,.25);" +
     "background:" + (kind === "err" ? "#fff1f0" : kind === "warn" ? "#fff7ed" : "#ecfdf3") + ";border:1px solid " + (kind === "err" ? "#f5b5ad" : kind === "warn" ? "#fed7aa" : "#b7e4c7");
-  if (CFG.v) lines = lines.concat(["(ブックマーク版 " + CFG.v + ")"]);
+  if (EXT) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12) });
+  if (CFG.v) lines = lines.concat([(EXT ? "(拡張 版 " : "(ブックマーク版 ") + CFG.v + ")"]);
   lines.forEach(function (l, i) {
     var p = D.createElement("div");
     if (typeof l === "object") { var a = D.createElement("a"); if (!/^https?:\/\//i.test(String(l.href))) return; a.href = l.href; a.rel = "noopener noreferrer"; a.target = "_blank"; a.textContent = l.text; a.style.cssText = "color:#2f5bea;text-decoration:underline"; p.appendChild(a); }
@@ -187,14 +193,23 @@ function applyActions(doc, actions) {
 }
 
 function contactLink() {
-  var re = /お問い?合わせ|問合せ|contact|inquiry|資料請求|ご相談/i, as = D.querySelectorAll("a[href]");
+  // 「お問い合わせ」らしいリンクに点数を付けて一番よいものを選ぶ(法人・取引向けを優先し、採用・個人情報・FAQ などは避ける)
+  var re = /お問い?合わ?せ|問合せ|contact|inquiry|資料請求|ご相談/i, as = D.querySelectorAll("a[href]"), best = null, bs = 0;
+  var here = location.href.split("#")[0].replace(/\/$/, "");
   for (var i = 0; i < as.length; i++) {
     var href = as[i].getAttribute("href") || "";
     if (/^(mailto:|tel:|javascript:|#)/.test(href)) continue;
     if (!/^https?:\/\//i.test(as[i].href)) continue;   // 解決後のURLが http(s) 以外(javascript: の変則表記など)は使わない
-    if (re.test((as[i].innerText || as[i].textContent || "").trim())) return as[i].href;
+    var url = as[i].href, txt = (as[i].innerText || as[i].textContent || "").replace(/\s+/g, " ").trim(), t = txt + " " + url;
+    if (url.split("#")[0].replace(/\/$/, "") === here) continue;
+    if (!re.test(txt) && !/contact|inquiry|toiawase|otoiawase/i.test(url)) continue;
+    var sc = (re.test(txt) ? 3 : 1);
+    if (/法人|企業|ビジネス|取引|営業|提案|協業|パートナー|代理店|business|corporate|partner/i.test(t)) sc += 3;
+    if (/採用|求人|リクルート|recruit|career|個人情報|プライバシー|privacy|よくある|faq|サポート|support|カスタマー|ご購入|注文|返品|会員|ログイン|login/i.test(t)) sc -= 4;
+    try { if (new URL(url).hostname.replace(/^www\./, "") !== location.hostname.replace(/^www\./, "")) sc -= 1; } catch (err) { continue; }
+    if (sc > bs) { bs = sc; best = url; }
   }
-  return null;
+  return bs > 0 ? best : null;
 }
 
 
@@ -215,6 +230,12 @@ function formFrame() {
     if (s >= 3 && s > bs) { bs = s; best = src; }
   });
   return best || (big.length === 1 ? big[0] : null);   // 名前で分からなくても、大きな埋め込みが1つだけならそれを開く
+}
+function hopHash(extra) {   // 今の行き先情報(相手の会社名など)に印を足して、次のページへ引き継ぐ
+  var o = {}; if (lead) Object.keys(lead).forEach(function (k) { if (k !== "__raw") o[k] = lead[k]; });
+  Object.keys(extra || {}).forEach(function (k) { o[k] = extra[k]; });
+  var b64 = btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 function leadHash(c, hi) {   // 埋め込みフォームのページへ、相手の会社名・調べた書き出し文などを引き継ぐ(e=1: 埋め込みから移ってきた印)
   var o = { c: c || "", u: location.href, e: 1, r: (lead && lead.r) || {} };
@@ -258,7 +279,21 @@ var AI = CFG.ai && ((CFG.ai.url && CFG.ai.token) || CFG.ai.key) ? CFG.ai : null,
 // 相手サイトのスクリプトが window.fetch を差し替えて(解析ツール等)、キーや合言葉を含む通信を覗くのを避けるため、
 // 空の枠(iframe)の中の、差し替えられていない fetch を使う。使えないときだけ通常の fetch にする。
 var cleanFrame = null;
+function extFetch(url, init) {
+  return new Promise(function (resolve, reject) {
+    var sig = init && init.signal, done = false;
+    function abort() { if (done) return; done = true; var e = new Error("aborted"); e.name = "AbortError"; reject(e); }
+    if (sig) { if (sig.aborted) return abort(); sig.addEventListener("abort", abort); }
+    var h = {}; Object.keys((init && init.headers) || {}).forEach(function (k) { if (!/^(x-goog-api-key|x-token)$/i.test(k)) h[k] = init.headers[k]; });
+    chrome.runtime.sendMessage({ t: "fetch", url: String(url), body: init && init.body || "", headers: h }).then(function (r) {
+      if (done) return; done = true;
+      if (!r || r.blocked) return reject(new Error(r && r.blocked || "blocked"));
+      resolve({ ok: r.ok, status: r.status, text: function () { return Promise.resolve(r.text); }, json: function () { return Promise.resolve().then(function () { return JSON.parse(r.text); }); } });
+    }, function (e) { if (!done) { done = true; reject(e); } });
+  });
+}
 function safeFetch(url, init) {
+  if (EXT) return extFetch(url, init);
   var f = fetch;
   try {
     if (!cleanFrame) { cleanFrame = D.createElement("iframe"); cleanFrame.style.cssText = "display:none;width:0;height:0;border:0;position:absolute"; cleanFrame.setAttribute("aria-hidden", "true"); D.documentElement.appendChild(cleanFrame); }
@@ -320,7 +355,7 @@ function aiPing() {
     .catch(function () { clearTimeout(tm); return "このサイトは外部への通信を止めているため、ここではAIを使えません(ほかのサイトでは使えます)"; });
 }
 async function aiStatusLine() {
-  if (!AI) return "AI: 使っていません(設定画面でGeminiのキーを入れ、保存してからブックマークを作り直すと使えます)";
+  if (!AI) return EXT ? "AI: 使っていません(ツールの設定でGeminiのキーを保存すると、次に開くときから使えます)" : "AI: 使っていません(設定画面でGeminiのキーを入れ、保存してからブックマークを作り直すと使えます)";
   if (aiOk) return "AI: ✓ 動いています(" + (AI.key ? "Gemini" : "中継サーバー") + ")";
   var why = aiFail || await aiPing();
   return aiOk ? "AI: ✓ 接続できています(今回はAIの出番がありませんでした)" : "AI: ✗ " + why;
@@ -570,17 +605,28 @@ if (!best || !FC.looksLikeForm(best.fields)) {
     var hopIntro = null;
     if (AI && AI.intro && /\{ai_intro\}/.test((CFG.message || "") + (CFG.subject || "")) && !(lead && lead.i)) hopIntro = await researchIntro(company);   // フォームのページは別サイトなので、ここ(相手の会社のサイト)で先に調べておく
     var dest = ff + (ff.indexOf("#") >= 0 ? "&ff=" : "#ff=") + leadHash(company, hopIntro);
-    toast(["フォームは別のサイトの枠に埋め込まれているため、フォームのページを開きます", company ? "相手の会社名「" + company + "」を引き継ぎます" : "", "開いたら、もう一度ブックマークを押してください", { href: dest, text: "▶ 開かないときはこちら(" + hostOf(ff) + ")" }].filter(Boolean), "warn");
+    toast(["フォームは別のサイトの枠に埋め込まれているため、フォームのページを開きます", company ? "相手の会社名「" + company + "」を引き継ぎます" : "", AGAIN, { href: dest, text: "▶ 開かないときはこちら(" + hostOf(ff) + ")" }].filter(Boolean), "warn");
+    extSend({ t: "hop", url: dest });
     setTimeout(function () { location.href = dest; }, 1500);
     return;
   }
   var link = contactLink();
+  // トップページなどにフォームがなく「お問い合わせ」リンクがあるときは、そのページを自動で開く(1回だけ。相手の会社名などを引き継ぐ)
+  if (link && !(lead && lead.h)) {
+    var sameHost = false; try { sameHost = new URL(link).hostname.replace(/^www\./, "") === location.hostname.replace(/^www\./, ""); } catch (err) { sameHost = false; }
+    var extra = { h: 1 }; if (!sameHost) { extra.e = 1; extra.u = location.href; } if (company) extra.c = company;
+    var go = link.split("#")[0] + "#ff=" + hopHash(extra);
+    toast(["このページにはフォームがないので、お問い合わせページを開きます", AGAIN, { href: go, text: "▶ 開かないときはこちら(" + link.replace(/^https?:\/\//, "").slice(0, 50) + ")" }], "warn");
+    extSend({ t: "hop", url: go });
+    setTimeout(function () { location.href = go; }, 1200);
+    return;
+  }
   var frames = otherOriginFrames();
   var jn = judgeLink([], false), lines = [jn.ng.length ? "✗ このリンクは違うかもしれません" : "フォームが見つかりませんでした"];
   jn.ng.concat(jn.warn).forEach(function (m) { lines.push("・" + m); });
   var here = location.href.split("#")[0].replace(/\/$/, ""), linkNew = link && link.split("#")[0].replace(/\/$/, "") !== here;
-  if (frames.length) { lines.push("フォームは別のサイトの枠(埋め込み)の中にあるため、ここでは入力できません。次のリンクを開いてから、もう一度ブックマークを押してください:"); lines.push({ href: frames[0] + (lead && lead.__raw ? "#ff=" + lead.__raw : ""), text: "▶ フォーム本体を開く(" + hostOf(frames[0]) + ")" }); }
-  else if (linkNew) { lines.push("「お問い合わせ」リンクがあります。開いてからもう一度ブックマークを押してください:"); lines.push({ href: link + (lead && lead.__raw ? "#ff=" + lead.__raw : ""), text: link.slice(0, 60) }); }
+  if (frames.length) { lines.push("フォームは別のサイトの枠(埋め込み)の中にあるため、ここでは入力できません。次のリンクを開いてから、" + (EXT ? "サイドパネルの「このページで入力」を押してください:" : "もう一度ブックマークを押してください:")); lines.push({ href: frames[0] + (lead && lead.__raw ? "#ff=" + lead.__raw : ""), text: "▶ フォーム本体を開く(" + hostOf(frames[0]) + ")" }); }
+  else if (linkNew) { lines.push("「お問い合わせ」リンクがあります。開いてから" + (EXT ? "サイドパネルの「このページで入力」を押してください:" : "もう一度ブックマークを押してください:")); lines.push({ href: link + (lead && lead.__raw ? "#ff=" + lead.__raw : ""), text: link.slice(0, 60) }); }
   else lines.push("このページにはフォームがないようです(別オリジンの埋め込みフォームは入力できません)。手動で対応してください。");
   if (AI && AI.judge) {
     toast(lines.concat(["AIに確認しています…"]), "warn");
