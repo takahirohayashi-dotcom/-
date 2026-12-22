@@ -21,13 +21,22 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const say = (id, t, c) => { const e = $(id); e.textContent = t; e.className = "msg " + (c || ""); };
 
 // ================================================================ 設定 / テンプレ
+// 差し込みの書き方のゆれ(全角の｛｝・余分な空白・AI_INTRO のような大文字)を直す。直さないと、差し込みの文字がそのまま相手に送られてしまうため
+const KNOWN_KEYS = ["company", "my_company", "ai_intro", ...SENDER_FIELDS.map(([k]) => k)];
+function fixKeys(t) {
+  return String(t || "").replace(/[{｛]([^{}｛｝\n]{1,40})[}｝]/g, (m, k) => {
+    const x = k.trim(), n = x.normalize("NFKC").toLowerCase().replace(/[\s-]+/g, "_"); return "{" + (KNOWN_KEYS.includes(n) ? n : x) + "}";
+  });
+}
 function loadSettings() {
   const s = LS.get("ff_settings", {});
   SETTINGS = Object.assign({}, DEFAULT_SETTINGS, s); SETTINGS.sender = Object.assign({}, DEFAULT_SETTINGS.sender, s.sender || {});
+  SETTINGS.subject = fixKeys(SETTINGS.subject); SETTINGS.message = fixKeys(SETTINGS.message);
 }
 function collectSettings() {
   const s = JSON.parse(JSON.stringify(SETTINGS));
   document.querySelectorAll("[data-k]").forEach(i => { s.sender[i.dataset.k] = i.value.trim(); });
+  ["subject", "message"].forEach(k => { const v = fixKeys($(k).value); if (v !== $(k).value) $(k).value = v; });
   s.subject = $("subject").value.trim(); s.message = $("message").value;
   s.inquiry_type_prefer = $("prefer").value.replace(/、/g, ",").split(",").map(x => x.trim()).filter(Boolean);
   s.ai = { web: $("aiWeb").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), style: $("aiStyle").value, cases: (v => (JSON.stringify(v) === JSON.stringify(window.__CASES || []) ? null : v))($("aiCases").value.split("\n").map(x => x.trim()).filter(Boolean)), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
