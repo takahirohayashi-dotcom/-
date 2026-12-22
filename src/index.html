@@ -76,7 +76,7 @@
       <label class="chk"><input type="checkbox" id="aiWeb"> 相手のサイトで見つからないときは、Web検索(「株式会社〇〇 協賛」など)でも探す</label></div>
     <p class="hint" style="margin:2px 0 0">Web検索は Gemini の検索機能を使います(無料のキーで1日500回まで。送るのは相手の会社名とサイトのアドレスだけ)。検索で見つけた内容は通知に出典を出すので、必ず確認してください。請求先を登録したキーでは、上限を超えると料金がかかることがあります。</p>
     <p class="hint" id="aiIntroHint" style="margin:4px 0 0"></p>
-    <label>一文の書き方<select id="aiStyle"><option value="proposal">提案まで書く(「貴社の〇〇でしたら、弊社に△△の事例がありますので、□□といった施策ができます」)</option><option value="hook">きっかけだけ書く(「〇〇のお取り組みを拝見し、ご連絡いたしました」)</option></select></label>
+    <label>一文の書き方<select id="aiStyle"><option value="proposal">提案まで書く(「貴社の〇〇を拝見しました。弊社では△△をお手伝いしたことがあり、□□のような見せ方でお役に立てるのではと…」)</option><option value="hook">きっかけだけ書く(「〇〇のお取り組みを拝見し、ご連絡いたしました」)</option></select></label>
     <label><span class="block">自社の事例(1行に1つ「事例の名前：内容」。AIはこの中から相手に近いものを1つ選びます。<b>社外に出してよい内容だけ</b>書いてください) <button type="button" class="sm" id="aiCasesReset">会社共通の事例に戻す</button></span><textarea id="aiCases" style="min-height:150px;font-size:12.5px"></textarea></label>
     <p class="hint" style="margin:2px 0 0">💡 リストに「<b>きっかけ</b>」という列を作り、「〇〇展2026に出展」「渋谷でポップアップ開催」のように書いておくと、AIがそれを最優先で使います(相手のページにも渡るので、公開情報だけを書いてください)。</p>
     <label>提案の方向性<input id="aiAngle" placeholder="例: 展示会ブース・ポップアップ・新商品PRなどを、貴社に合わせて企画から提案"></label>

@@ -27,7 +27,7 @@ ext_engine = ("/* 自動生成(build.py)。直接編集しないでください�
               "window.__ffRun = async function (CFG) {\nvar module = { exports: {} };\n" + core + "\n;var FC = module.exports;\n" + ai + "\n" + engine + "\n};\n")
 wr("extension/engine.js", ext_engine)
 manifest = {
-  "manifest_version": 3, "name": "フォーム入力アシスト", "version": "1.2.1", "version_name": "1.2.1 E-" + ENGINE_VER,
+  "manifest_version": 3, "name": "フォーム入力アシスト", "version": "1.2.2", "version_name": "1.2.2 E-" + ENGINE_VER,
   "description": "営業リストの問い合わせフォームを、作業タブ1つで次々に開いて自動入力します(送信はご自身で)。",
   "minimum_chrome_version": "116",
   "permissions": ["scripting", "storage", "sidePanel"],
