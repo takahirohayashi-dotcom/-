@@ -49,32 +49,44 @@ async function judge(call, b) {
 // 3a) 相手に合わせた提案の文: 「貴社の〇〇でしたら、弊社の△△(実際の事例)のように、こういう施策ができます」
 //     相手の事実は資料にあるものだけ、自社の事例は設定に書かれたものだけを使う。事例の内容・成果・数字を足した文は捨てる
 const nfk = x => String(x || "").normalize("NFKC").replace(/[\s「」『』"'、。・,.()\/×]/g, "").toLowerCase();
+// 書き方の見本(架空の会社)。見本の事例が自社の事例にあるときだけ使う
+const SHOTS = [
+  ["セガ/アトラス", "工作機械の展示会に出展する会社", "貴社の工作機械展へのご出展でしたら、弊社に東京ゲームショウ2026のセガ/アトラスブースを5面LEDの没入空間にした事例がありますので、来場者が加工中の機械の内側に入り込み、刃が金属を削る瞬間を目の前で見られるブースといった施策ができます。"],
+  ["and ST", "グミの新商品を出す会社", "貴社の新商品「ぱちぱちグミ」でしたら、弊社に原宿「and ST」のポップアップで店頭にLEDブースを置いた事例がありますので、お客様が一歩入ると頭上からグミがはじけて降りそそぎ、その瞬間を動画で持ち帰れるポップアップといった施策ができます。"],
+  ["阪急うめだ", "キッチンを作る会社", "貴社のキッチン「ソラノマ」でしたら、弊社に阪急うめだ本店で人感センサーと連動する映像空間をつくった事例がありますので、お客様が前に立つと窓の景色が朝から夜へ移り、そこで暮らす一日が思い浮かぶ展示といった施策ができます。"],
+];
+const SHOT_WORDS = /ぱちぱちグミ|ソラノマ/;
 async function proposal(call, b, cases) {
   const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 30).map(x => clip(x, 160)).filter(Boolean);
   const examples = (Array.isArray(b.examples) ? b.examples : []).slice(0, 3).map(x => clip(x, 320)).filter(x => x.length >= 10);
   const d = new Date(), today = d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
   const data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), note: clip(b.note, 100), facts };
   const src = nfk([data.title, data.about, data.note].concat(facts).join(" ")), angle = clip(b.angle, 80);
+  const shots = SHOTS.filter(x => cases.some(c => c.indexOf(x[0]) >= 0));
   const base = "あなたは体験型プロモーション(展示会ブース・ポップアップ・新商品PR・集客イベント)の企画者です。問い合わせフォームから送る営業文の中に入れる、相手の会社だけに向けた提案の文を日本語で作ってください。\n" +
     "読んだ担当者が「自社のことを考えてくれている」「実現したときの絵が浮かぶ」と感じて、返事をしたくなることが目的です。\n" + SAFETY + "\n" +
-    "組み立て(1〜2文・全体で90〜180字):\n" +
-    "①貴社の具体的な出展・イベント・商品(fact)に触れる → ②弊社の事例を1つだけ挙げる → ③それを貴社の商品や来場者に当てはめた施策を提案する。\n" +
+    "必ず次の型の1文にする(全体で90〜180字):\n" +
+    "「貴社の【①】でしたら、弊社に【②】事例がありますので、【③】といった施策ができます。」\n" +
+    "①貴社の具体的な出展・イベント・商品(fact) ②弊社の事例を1つ(事例の名前と、何をしたか) ③それを貴社の商品や来場者に当てはめた、貴社だけの施策。【】は書かない。\n" +
     "③は「来場者が何をすると、何が起きるか」を場面が目に浮かぶように書く。「没入感のある体験」「印象に残る演出」のような抽象的な言葉だけで終わらせない。貴社の商品・テーマの特徴を必ず演出の中身に使う。\n" +
-    "形の例(内容はまねない): 「貴社の(商品や出展)でしたら、弊社が(事例)で手がけた(仕掛け)を応用し、来場者が(動作)すると(貴社の商品ならではの出来事)が起こるブースをご提案できます。」\n" +
+    (shots.length ? "書き方の見本(架空の会社。型と具体さだけをまね、内容や商品名は使わない):\n" + shots.map(x => "- " + x[1] + "へ: " + x[2]).join("\n") + "\n" : "") +
     "factに使うものの優先順位: ①展示会・見本市への出展 ②ポップアップ・体験イベント・新商品の発表やキャンペーン ③主力の商品・サービス・店舗。noteがあれば、それを最優先で使う。同じ種類なら新しいものを選ぶ。\n" +
     "提案の方向性: " + (angle || "貴社に合わせて企画から提案できる") + "\n今日の日付: " + today + "(終わった、または時期が分からない催しは「次回のご出展」「今後のイベント」のように書く)\n" +
     "条件:\n・貴社について書けるのは資料(data)にある事実だけ。催し名・商品名は資料の表記どおり。\n・事例はcasesの中から相手にいちばん近い1つ。casesに書かれた内容だけを使い、成果・人数・数字・担当範囲を足さない。事例の会社が相手と同じ会社なら、別の事例を選ぶ。\n" +
-    "・③は案なので「〜をご提案できます」「〜はいかがでしょうか」のように提案として書く。効果を約束しない(「必ず」「売上が伸びる」など)。\n・相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない(ほかの場所に書いてあるため)。\n" +
+    "・③は案であり、すでに決まった予定のようには書かない。効果を約束しない(「必ず」「売上が伸びる」など)。\n・相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない(ほかの場所に書いてあるため)。\n" +
     "・fact には使った事実を資料からそのまま抜き出す(40字以内)。case には使った事例の番号。使える事実が無ければ intro と fact は空文字、kind は none、case は -1。\n" +
     (examples.length ? "利用者が好む書き方のお手本(語調・長さ・組み立てだけをまねる。お手本の中の名前や事実は使わない。〇〇は伏せ字なので、必ず実際の名前に置き換える):\n<<<DATA\n" + examples.map(x => "- " + x).join("\n") + "\nDATA>>>\n" : "") +
     "cases(弊社の事例):\n" + cases.map((c, i) => i + ": " + c).join("\n") + "\n資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
   const schema = { type: "OBJECT", properties: { fact: { type: "STRING" }, kind: { type: "STRING", enum: ["expo", "event", "product", "none"] }, case: { type: "INTEGER" }, intro: { type: "STRING" } }, required: ["fact", "kind", "case", "intro"] };
-  let why = "";
+  let why = "", keep = null;
   for (let t = 0; t < 2; t++) {
-    const o = await call(base + (why ? "\n前回の案は次の理由で使えませんでした。直して作り直してください: " + why : ""), schema);
-    let s = clip(o.intro, 500); if (!s) return { intro: "", kind: "none", fact: "" };
+    let o = await call(base + (why ? "\n前回の案は次の理由で使えませんでした。直して作り直してください: " + why : ""), schema);
+    let s = clip(o.intro, 500); if (!s && !keep) return { intro: "", kind: "none", fact: "" };
     if (s.length > 240) { const k = s.slice(0, 240).lastIndexOf("。"); s = k >= 60 ? s.slice(0, k + 1) : s; }
     why = badProposal(s, o, src, cases, angle);
+    // 型(貴社の〜でしたら/事例がありますので/施策ができます)から外れたら、1回だけ作り直させる。2回目は中身が正しければ使う
+    if (!why && t === 0 && !(/^貴社の.+でしたら/.test(s) && /事例がありますので|事例がございますので/.test(s) && /(できます|可能です)。?$/.test(s))) { why = "型どおりではありません(「貴社の〜でしたら、弊社に〜事例がありますので、〜といった施策ができます。」の1文にする)"; keep = { s, o }; }
+    else if (why && keep) { s = keep.s; o = keep.o; why = ""; }
     if (!why) { if (!/[。！!？?]$/.test(s)) s += "。"; return { intro: s, kind: ["expo", "event", "product"].includes(o.kind) ? o.kind : "product", fact: clip(o.fact, 40), case: clip(cases[o.case].split(/[：:]/)[0], 50) }; }
   }
   return { intro: "", kind: "none", fact: "" };
@@ -84,7 +96,8 @@ function badProposal(s, o, src, cases, angle) {
   const c = Number.isInteger(o.case) ? cases[o.case] : null, body = nfk(s), fact = nfk(o.fact);
   if (!c) return "casesの番号が正しくありません";
   if (s.length < 40) return "短すぎます"; if (s.length > 240) return "長すぎます(180字以内にする)";
-  if (/https?:|www\.|@|[\u{1F300}-\u{1FAFF}]|[<>{}〔〕]|[〇○◯]{2}/u.test(s)) return "URL・記号・伏せ字が入っています";
+  if (SHOT_WORDS.test(s) && !SHOT_WORDS.test(src)) return "見本の商品名が入っています";
+  if (/https?:|www\.|@|[\u{1F300}-\u{1FAFF}]|[<>{}〔〕【】①②③]|[〇○◯]{2}/u.test(s)) return "URL・記号・伏せ字が入っています";
   if (/必ず|確実に|保証|絶対に|間違いなく/.test(s)) return "効果を約束する言葉が入っています";
   let inSrc = 0, inBody = 0, n = 0;
   for (let k = 0; k + 4 <= fact.length; k++) { n++; const w = fact.slice(k, k + 4); if (src.indexOf(w) >= 0) inSrc++; if (body.indexOf(w) >= 0) inBody++; }
