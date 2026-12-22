@@ -2,7 +2,8 @@
    ・作業タブを1つだけ使い、営業先を次々に開く
    ・開いたページで入力エンジンを自動で動かす(送信は絶対にしない。送信ボタンは利用者が押す)
    ・AI(Gemini/会社のサーバー)への通信を中継する。キーや合言葉はここで付けるので、相手のサイトのページには渡らない
-   ・設定はブラウザを閉じると消える場所(storage.session)にだけ置く */
+   ・設定はブラウザを閉じると消える場所(storage.session)にだけ置く
+   ・手直しから覚えたこと(欄の見出し→種類・選んだ選択肢・一文のお手本)だけを storage.local に残す。入力した値は保存しない */
 importScripts("config.js");
 const S = chrome.storage.session;
 const TOOL = self.FF_TOOL_PREFIXES || [];
@@ -42,6 +43,50 @@ function redact(c) {
   if (p.mem && p.mem.token) p.mem.token = "EXT";
   return p;
 }
+// ---- 手直しから覚えたこと(この拡張の中だけに保存)
+const L = chrome.storage.local;
+L.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+const KINDS = ["company", "department", "position", "sei", "mei", "fullname", "kana_sei", "kana_mei", "kana", "email", "email_confirm", "phone", "zip", "prefecture", "city", "address", "building", "website", "subject", "message", "none"];
+const plain = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
+async function learnGet() { const { learn } = await L.get("learn"); const l = plain(learn); return { off: !!l.off, kinds: plain(l.kinds), picks: plain(l.picks), intros: Array.isArray(l.intros) ? l.intros : [] }; }
+let chain = Promise.resolve();
+function learnEdit(fn) { const p = chain.then(async () => { const l = await learnGet(); const r = await fn(l); await L.set({ learn: l }); return r; }); chain = p.catch(() => {}); return p; }
+const trim = (o, n) => { const ks = Object.keys(o); if (ks.length > n) ks.sort((a, b) => (o[a].t || 0) - (o[b].t || 0)).slice(0, ks.length - n).forEach((k) => delete o[k]); };
+const okText = (v, n) => typeof v === "string" && v.length > 0 && v.length <= n && !/https?:|@|[<>{}\n]/.test(v);
+const okSig = (s) => okText(s, 90) && /^[a-z]\|./.test(s);
+function learnAdd(items, host) {
+  return learnEdit((l) => {
+    if (l.off) return; const now = Date.now(); let n = 0;
+    (Array.isArray(items.kinds) ? items.kinds : []).slice(0, 40).forEach((x) => {
+      if (!x || !okSig(x.s) || !KINDS.includes(x.k)) return;
+      const o = l.kinds[x.s];
+      if (o && o.u && !x.u) return;   // 人が直した内容を、AIの判断で上書きしない
+      if (o && o.k === x.k) { o.t = now; o.u = o.u || (x.u ? 1 : 0); if (!o.hosts.includes(host)) o.hosts = o.hosts.concat(host).slice(-3); return; }
+      l.kinds[x.s] = { k: x.k, u: x.u ? 1 : 0, hosts: [host], t: now }; n++;
+    });
+    (Array.isArray(items.picks) ? items.picks : []).slice(0, 20).forEach((x) => {
+      if (!x || !okSig(x.s) || !Array.isArray(x.v)) return;
+      const v = x.v.filter((t) => okText(t, 40)).slice(0, 5); if (!v.length) return;
+      (x.q ? [x.s, "inq"] : [x.s]).forEach((s, i) => {
+        const e = l.picks[s] || (l.picks[s] = { list: [], t: now }), j = JSON.stringify(v), o = e.list.find((y) => JSON.stringify(y.v) === j); e.t = now;
+        if (o) { o.n++; o.t = now; if (x.u) o.u = 1; } else { e.list.push({ v, n: 1, u: x.u ? 1 : 0, t: now }); if (!i) n++; }
+        e.list.sort((a, b) => b.u - a.u || b.t - a.t); e.list = e.list.slice(0, s === "inq" ? 12 : 5);
+      });
+    });
+    if (okText(items.intro, 220) && !l.intros.some((y) => y.x === items.intro)) { l.intros.unshift({ x: items.intro, t: now }); l.intros = l.intros.slice(0, 5); n++; }
+    trim(l.kinds, 500); trim(l.picks, 300);
+    return n;
+  });
+}
+// 入力エンジンに渡す形にする。「この欄には入れない」は、同じサイトか、2つ以上のサイトで空にされたときだけ使う
+async function learnFor(url) {
+  const l = await learnGet(); if (l.off) return null;
+  let host = ""; try { host = new URL(url).hostname; } catch (e) { host = ""; }
+  const kinds = {}, picks = {};
+  Object.keys(l.kinds).forEach((s) => { const o = l.kinds[s]; if (o.k !== "none" || o.hosts.includes(host) || o.hosts.length >= 2) kinds[s] = o.k; });
+  Object.keys(l.picks).forEach((s) => { picks[s] = l.picks[s].list.map((y) => y.v); });
+  return { kinds, picks, intros: l.intros.slice(0, 3).map((y) => y.x) };
+}
 async function addAllowed(tabId) { const { allowTabs = [] } = await S.get("allowTabs"); if (!allowTabs.includes(tabId)) { allowTabs.push(tabId); await S.set({ allowTabs: allowTabs.slice(-50) }); } }
 const notice = (t) => S.set({ notice: String(t || "").slice(0, 300) });
 
@@ -60,7 +105,8 @@ async function inject(tabId, raw, auto, expect) {
   try {
     await addAllowed(tabId);
     await chrome.scripting.executeScript({ target: { tabId }, files: ["engine.js"] });
-    await chrome.scripting.executeScript({ target: { tabId }, func: runInPage, args: [redact(cfg), raw || null, !!auto, expect || ""] });
+    const pc = redact(cfg), tb = await chrome.tabs.get(tabId); pc.lrn = await learnFor(expect || tb.url || "");
+    await chrome.scripting.executeScript({ target: { tabId }, func: runInPage, args: [pc, raw || null, !!auto, expect || ""] });
     return true;
   } catch (e) { await notice("このページでは動かせませんでした(" + String(e && e.message || e).slice(0, 80) + ")"); return false; }
 }
@@ -140,14 +186,19 @@ async function handle(m, sender) {
   if (m.t === "app") {   // ツールのページ(橋渡し)から
     if (!tab || !isTool(sender.url) || sender.frameId !== 0) throw new Error("ツールのページではありません");
     if (m.kind === "state") { await S.set({ view: cleanView(m.view), toolTabId: tab.id }); return; }
+    if (m.kind === "wipe") { await L.clear(); await S.clear(); return; }   // ツールの「保存したデータをすべて消す」
     if (m.kind === "open") return openLead(m, tab);
     return;
   }
-  if (m.t === "fetch" || m.t === "toast" || m.t === "hop") {   // 相手のページで動く入力エンジンから
+  if (m.t === "fetch" || m.t === "toast" || m.t === "hop" || m.t === "learn") {   // 相手のページで動く入力エンジンから
     if (!tab || sender.frameId !== 0) throw new Error("tab");
     const k = await S.get(["allowTabs", "cfg", "workTabId", "lead"]);
     if (!(k.allowTabs || []).includes(tab.id)) throw new Error("tab");
     if (m.t === "fetch") return relay(m, k.cfg);
+    if (m.t === "learn") {
+      let host = ""; try { host = new URL(sender.url).hostname; } catch (e) { host = ""; }
+      const n = await learnAdd(plain(m.items), host); if (n) await S.set({ learned: { n, t: Date.now() } }); return;
+    }
     if (m.t === "toast") { await S.set({ toast: { tabId: tab.id, kind: String(m.kind || "ok").slice(0, 8), lines: (Array.isArray(m.lines) ? m.lines : []).slice(0, 12).map((l) => String(l).slice(0, 300)) } }); return; }
     if (m.t === "hop" && tab.id === k.workTabId && k.lead) { const s = siteOf(m.url); if (s && !k.lead.sites.includes(s)) { k.lead.sites.push(s); k.lead.sites = k.lead.sites.slice(-8); await S.set({ lead: k.lead }); } }
     return;
@@ -170,6 +221,16 @@ async function panel(m) {
     await S.set({ notice: "" });
     await inject(t.id, t.id === k.workTabId && k.lead ? k.lead.raw : null, false, (t.url || "").split("#")[0]); return;
   }
+  if (m.t === "learnOff") return learnEdit((l) => { l.off = !!m.off; });
+  if (m.t === "learnClear") return learnEdit((l) => { l.kinds = {}; l.picks = {}; l.intros = []; });
+  if (m.t === "learnDel") return learnEdit((l) => {
+    if (m.g === "kinds") delete l.kinds[m.key];
+    if (m.g === "intros") l.intros = l.intros.filter((y) => y.x !== m.key);
+    if (m.g === "picks" && l.picks[m.key]) {   // 同じ選び方を、問い合わせ種別の共通リストからも消す
+      const gone = new Set(l.picks[m.key].list.map((y) => JSON.stringify(y.v))); delete l.picks[m.key];
+      if (l.picks.inq) { l.picks.inq.list = l.picks.inq.list.filter((y) => !gone.has(JSON.stringify(y.v))); if (!l.picks.inq.list.length) delete l.picks.inq; }
+    }
+  });
   if (m.t === "showTool") {
     const { toolTabId } = await S.get("toolTabId");
     try { const t = await chrome.tabs.update(toolTabId, { active: true }); await chrome.windows.update(t.windowId, { focused: true }); }

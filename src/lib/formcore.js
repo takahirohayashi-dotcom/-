@@ -302,7 +302,8 @@
         else if (f.required) unfilled.push(`prefecture:${lab(f)}`);
       } else if (kind === "inquiry_type" && f.type === "select") {
         const inqLike = /問い?合わ?せ|種別|種類|用件|ご用|inquiry|subject|category|topic|件名|相談/.test([f.label, f.name, f.id, f.placeholder].join(" ").toLowerCase());
-        const o = pickOption(f.options, prefer, !inqLike);   // 「どこで知りましたか」等、問い合わせ種別でない選択欄に作り話は入れない
+        const lp = cfg.pick ? cfg.pick(f, f.options.map(o => (o.v ? o.t : ""))) : null;   // 手直しから覚えた選び方(拡張だけ)
+        const o = lp ? f.options[lp[0]] : pickOption(f.options, prefer, !inqLike);   // 「どこで知りましたか」等、問い合わせ種別でない選択欄に作り話は入れない
         if (o) { actions.push({ idx: f.idx, op: "select", value: o.v }); filled.push(`select:${o.t}`); }
         else if (f.required) unfilled.push(`select:${lab(f)}`);
       } else if (kind === "agree") {
@@ -313,6 +314,8 @@
         if (radioDone.has(key)) continue;
         const group = f.name ? fields.filter(g => g.type === "checkbox" && g.name === f.name) : [f];
         radioDone.add(key);
+        const lp = cfg.pick && group.length >= 2 && !group.some(g => g.checked) ? cfg.pick(f, group.map(g => g.label)) : null;
+        if (lp) { lp.forEach(i => { actions.push({ idx: group[i].idx, op: "check" }); filled.push(`checkbox:${group[i].label.slice(0, 20)}`); }); continue; }
         if (group.length >= 2 && /問い?合わ?せ(内容|種別|種類|項目|区分)|ご?用件|ご相談(内容|種別)|inquiry/i.test(f.group || "")) {
           if (group.some(g => g.value && g.checked)) continue;
           let hit = null;
@@ -327,8 +330,9 @@
       } else if (kind === "choice" && f.type === "radio") {
         if (radioDone.has(f.name)) continue;
         const group = fields.filter(g => g.type === "radio" && g.name === f.name);
-        let hit = null;
-        for (const p of prefer) { hit = group.find(g => g.label.toLowerCase().includes(p.toLowerCase())); if (hit) break; }
+        const lp = cfg.pick ? cfg.pick(f, group.map(g => g.label)) : null;
+        let hit = lp ? group[lp[0]] : null;
+        if (!hit) for (const p of prefer) { hit = group.find(g => g.label.toLowerCase().includes(p.toLowerCase())); if (hit) break; }
         if (hit) { actions.push({ idx: hit.idx, op: "check" }); radioDone.add(f.name); filled.push(`radio:${hit.label.slice(0, 20)}`); }
         else if (group.some(g => g.required)) unfilled.push(`radio:${lab(f)}`);
       } else if (!kind && f.required && !f.value && !isChoice) {

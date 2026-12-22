@@ -8,7 +8,7 @@
   window.addEventListener("message", (ev) => {
     if (ev.source !== window || ev.origin !== ORIGIN) return;
     const d = ev.data;
-    if (!d || typeof d !== "object" || (d.ffApp !== "open" && d.ffApp !== "state")) return;
+    if (!d || typeof d !== "object" || (d.ffApp !== "open" && d.ffApp !== "state" && d.ffApp !== "wipe")) return;
     try { chrome.runtime.sendMessage({ t: "app", kind: d.ffApp, href: typeof d.href === "string" ? d.href : "", cfg: d.cfg || null, view: d.view || null }).catch(() => {}); } catch (e) { /* 拡張が更新された直後など */ }
   });
   chrome.runtime.onMessage.addListener((m, sender) => {

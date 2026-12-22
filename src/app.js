@@ -367,7 +367,8 @@ async function init() {
     const b = $("wipeBtn");
     if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "本当に消す(もう一度押す)"; setTimeout(() => { delete b.dataset.armed; b.textContent = "このブラウザに保存したデータをすべて消す(設定・キー・リスト・結果)"; }, 5000); return; }
     try { ["ff_settings", "ff_leads", "ff_results"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
-    location.reload();
+    if (EXT) extPost({ k: "wipe" });   // Chrome拡張が覚えたことも消す
+    setTimeout(() => location.reload(), EXT ? 300 : 0);
   };
   $("saveBtn").onclick = () => saveSettings(); $("previewBtn").onclick = preview;
   $("bmLink").onclick = e => { e.preventDefault(); say("bmMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };

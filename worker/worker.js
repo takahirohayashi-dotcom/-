@@ -49,9 +49,11 @@ async function judge(call, b) {
 // 3) 相手に合わせた書き出しの1文
 async function intro(call, b) {
   const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 30).map(x => clip(x, 160)).filter(Boolean);
+  const examples = (Array.isArray(b.examples) ? b.examples : []).slice(0, 3).map(x => clip(x, 200)).filter(x => x.length >= 10);   // 利用者が直した一文(名前は〇〇に伏せたもの)
   const data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), facts };
   const prompt = "営業の問い合わせ文の冒頭に入れる、相手の会社に触れる丁寧な日本語の1文を作ってください(120字以内)。\n" + SAFETY + "\n" +
     "形の例:「大阪マラソン2027のオフィシャルスポンサーとして大会を支えられているお取り組みを拝見し、地域に根ざしたイベントへの協賛姿勢に惹かれ、ご連絡いたしました。」\n" +
+    (examples.length ? "利用者が好む書き方のお手本(語調・長さ・組み立てだけをまねる。お手本の中の名前や事実は使わない。〇〇は伏せ字なので、必ず資料の実際の名前に置き換える):\n<<<DATA\n" + examples.map(x => "- " + x).join("\n") + "\nDATA>>>\n" : "") +
     "使う事実の優先順位: ①イベント・スポーツ大会・祭り・展示会・番組などへの協賛・スポンサー・タイアップ・出展 ②地域貢献・社会貢献の活動やキャンペーン ③新商品・新サービスや事業の特徴。\n" +
     "提案の方向性: " + clip(b.angle || "イベントへの協賛・タイアップのご提案", 60) + "\n" +
     "条件: 資料(facts・about・title)に書かれている事実だけを使う。大会名・年号・商品名などの固有名詞は資料の表記どおりに書く。資料に無い協賛先や数字を作らない。褒めすぎない。「貴社」で始めない。文末は「ご連絡いたしました。」。\n" +
@@ -82,6 +84,13 @@ async function intro(call, b) {
   const termsOk = strict.length > 0 && strict.every(x => src.indexOf(x.t) >= 0) && kanjiOk && terms.some(x => x.t.length >= 2 && body.indexOf(x.t) >= 0);
   const grounded = (n > 0 && inSrc / n >= 0.6 && inBody > 0) || termsOk;
   if (!grounded) s = "";
+  // お手本の伏せ字や、お手本にしか出てこない名前が混ざった文は使わない
+  if (/[〇○◯]{2}/.test(s)) s = "";
+  if (s && examples.length) {
+    const common = /^(オフィシャル|スポンサー|オフィシャルスポンサー|パートナー|イベント|スポーツ|タイアップ|コラボ|コラボレーション|キャンペーン|プロジェクト|サービス|ブランド|コンテンツ|エンターテインメント|コミュニティ|サポート|メッセージ|アプローチ|ファン|ユーザー|テーマ)+$/;
+    const bs = norm(s);
+    if ((examples.join(" ").match(/[A-Za-z0-9]{3,}|[ァ-ヶー]{4,}/g) || []).some(m => !common.test(m) && src.indexOf(norm(m)) < 0 && bs.indexOf(norm(m)) >= 0)) s = "";
+  }
   if (s && !/[。！!]$/.test(s)) s += "。";
   return { intro: s, kind: s ? kind : "none", fact: s ? clip(o.fact, 40) : "" };
 }

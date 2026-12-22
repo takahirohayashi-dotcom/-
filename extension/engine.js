@@ -305,7 +305,8 @@ var module = { exports: {} };
         else if (f.required) unfilled.push(`prefecture:${lab(f)}`);
       } else if (kind === "inquiry_type" && f.type === "select") {
         const inqLike = /問い?合わ?せ|種別|種類|用件|ご用|inquiry|subject|category|topic|件名|相談/.test([f.label, f.name, f.id, f.placeholder].join(" ").toLowerCase());
-        const o = pickOption(f.options, prefer, !inqLike);   // 「どこで知りましたか」等、問い合わせ種別でない選択欄に作り話は入れない
+        const lp = cfg.pick ? cfg.pick(f, f.options.map(o => (o.v ? o.t : ""))) : null;   // 手直しから覚えた選び方(拡張だけ)
+        const o = lp ? f.options[lp[0]] : pickOption(f.options, prefer, !inqLike);   // 「どこで知りましたか」等、問い合わせ種別でない選択欄に作り話は入れない
         if (o) { actions.push({ idx: f.idx, op: "select", value: o.v }); filled.push(`select:${o.t}`); }
         else if (f.required) unfilled.push(`select:${lab(f)}`);
       } else if (kind === "agree") {
@@ -316,6 +317,8 @@ var module = { exports: {} };
         if (radioDone.has(key)) continue;
         const group = f.name ? fields.filter(g => g.type === "checkbox" && g.name === f.name) : [f];
         radioDone.add(key);
+        const lp = cfg.pick && group.length >= 2 && !group.some(g => g.checked) ? cfg.pick(f, group.map(g => g.label)) : null;
+        if (lp) { lp.forEach(i => { actions.push({ idx: group[i].idx, op: "check" }); filled.push(`checkbox:${group[i].label.slice(0, 20)}`); }); continue; }
         if (group.length >= 2 && /問い?合わ?せ(内容|種別|種類|項目|区分)|ご?用件|ご相談(内容|種別)|inquiry/i.test(f.group || "")) {
           if (group.some(g => g.value && g.checked)) continue;
           let hit = null;
@@ -330,8 +333,9 @@ var module = { exports: {} };
       } else if (kind === "choice" && f.type === "radio") {
         if (radioDone.has(f.name)) continue;
         const group = fields.filter(g => g.type === "radio" && g.name === f.name);
-        let hit = null;
-        for (const p of prefer) { hit = group.find(g => g.label.toLowerCase().includes(p.toLowerCase())); if (hit) break; }
+        const lp = cfg.pick ? cfg.pick(f, group.map(g => g.label)) : null;
+        let hit = lp ? group[lp[0]] : null;
+        if (!hit) for (const p of prefer) { hit = group.find(g => g.label.toLowerCase().includes(p.toLowerCase())); if (hit) break; }
         if (hit) { actions.push({ idx: hit.idx, op: "check" }); radioDone.add(f.name); filled.push(`radio:${hit.label.slice(0, 20)}`); }
         else if (group.some(g => g.required)) unfilled.push(`radio:${lab(f)}`);
       } else if (!kind && f.required && !f.value && !isChoice) {
@@ -387,9 +391,11 @@ async function judge(call, b) {
 // 3) 相手に合わせた書き出しの1文
 async function intro(call, b) {
   const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 30).map(x => clip(x, 160)).filter(Boolean);
+  const examples = (Array.isArray(b.examples) ? b.examples : []).slice(0, 3).map(x => clip(x, 200)).filter(x => x.length >= 10);   // 利用者が直した一文(名前は〇〇に伏せたもの)
   const data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), facts };
   const prompt = "営業の問い合わせ文の冒頭に入れる、相手の会社に触れる丁寧な日本語の1文を作ってください(120字以内)。\n" + SAFETY + "\n" +
     "形の例:「大阪マラソン2027のオフィシャルスポンサーとして大会を支えられているお取り組みを拝見し、地域に根ざしたイベントへの協賛姿勢に惹かれ、ご連絡いたしました。」\n" +
+    (examples.length ? "利用者が好む書き方のお手本(語調・長さ・組み立てだけをまねる。お手本の中の名前や事実は使わない。〇〇は伏せ字なので、必ず資料の実際の名前に置き換える):\n<<<DATA\n" + examples.map(x => "- " + x).join("\n") + "\nDATA>>>\n" : "") +
     "使う事実の優先順位: ①イベント・スポーツ大会・祭り・展示会・番組などへの協賛・スポンサー・タイアップ・出展 ②地域貢献・社会貢献の活動やキャンペーン ③新商品・新サービスや事業の特徴。\n" +
     "提案の方向性: " + clip(b.angle || "イベントへの協賛・タイアップのご提案", 60) + "\n" +
     "条件: 資料(facts・about・title)に書かれている事実だけを使う。大会名・年号・商品名などの固有名詞は資料の表記どおりに書く。資料に無い協賛先や数字を作らない。褒めすぎない。「貴社」で始めない。文末は「ご連絡いたしました。」。\n" +
@@ -420,6 +426,13 @@ async function intro(call, b) {
   const termsOk = strict.length > 0 && strict.every(x => src.indexOf(x.t) >= 0) && kanjiOk && terms.some(x => x.t.length >= 2 && body.indexOf(x.t) >= 0);
   const grounded = (n > 0 && inSrc / n >= 0.6 && inBody > 0) || termsOk;
   if (!grounded) s = "";
+  // お手本の伏せ字や、お手本にしか出てこない名前が混ざった文は使わない
+  if (/[〇○◯]{2}/.test(s)) s = "";
+  if (s && examples.length) {
+    const common = /^(オフィシャル|スポンサー|オフィシャルスポンサー|パートナー|イベント|スポーツ|タイアップ|コラボ|コラボレーション|キャンペーン|プロジェクト|サービス|ブランド|コンテンツ|エンターテインメント|コミュニティ|サポート|メッセージ|アプローチ|ファン|ユーザー|テーマ)+$/;
+    const bs = norm(s);
+    if ((examples.join(" ").match(/[A-Za-z0-9]{3,}|[ァ-ヶー]{4,}/g) || []).some(m => !common.test(m) && src.indexOf(norm(m)) < 0 && bs.indexOf(norm(m)) >= 0)) s = "";
+  }
   if (s && !/[。！!]$/.test(s)) s += "。";
   return { intro: s, kind: s ? kind : "none", fact: s ? clip(o.fact, 40) : "" };
 }
@@ -659,6 +672,7 @@ function applyActions(doc, actions) {
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
     el.dispatchEvent(new win.Event("input", { bubbles: true })); el.dispatchEvent(new win.Event("change", { bubbles: true }));
   }
+  BUSY = true;
   actions.forEach(function (a) {
     var el = doc.querySelector('[data-aff="' + a.idx + '"]'); if (!el) return;
     try {
@@ -667,6 +681,7 @@ function applyActions(doc, actions) {
       else if (a.op === "check" && !el.checked) { el.click(); if (!el.checked && el.labels && el.labels[0]) el.labels[0].click(); }
     } catch (e) { /* 1欄の失敗で止めない */ }
   });
+  BUSY = false;
   doc.querySelectorAll("[data-aff]").forEach(function (el) {
     var req = el.required || el.getAttribute("aria-required") === "true";
     var empty = el.type === "checkbox" || el.type === "radio" ? !el.checked : !el.value;
@@ -846,7 +861,9 @@ async function aiStatusLine() {
 var MEM = CFG.mem && CFG.mem.url && CFG.mem.token ? CFG.mem : null;
 function memSig(f) {
   var t = f.type === "select" ? "s" : f.type === "textarea" ? "m" : "t";
-  var lb = String(f.label || "").replace(/必須|任意|[※＊*◆■●・:：()（）\[\]「」\s]/g, "").toLowerCase().slice(0, 50);
+  var raw = String(f.label || "");
+  if (f.type === "select") f.options.map(function (o) { return o.t; }).filter(Boolean).sort(function (x, y) { return y.length - x.length; }).forEach(function (x) { if (raw !== x) raw = raw.split(x).join(" "); });   // <label>の中に選択欄があると、選択肢の文字まで見出しに混ざるため
+  var lb = raw.replace(/必須|任意|[※＊*◆■●・:：()（）\[\]「」\s]/g, "").toLowerCase().slice(0, 50);
   if (lb.length >= 2) return t + "|" + lb;
   var nm = String(f.name || f.id || "").toLowerCase().replace(/\[\]$|[0-9]+/g, "").slice(0, 40), ph = String(f.placeholder || "").replace(/\s/g, "").slice(0, 30);
   return nm.length >= 2 || ph.length >= 2 ? t + "|n:" + nm + "|p:" + ph : "";
@@ -859,6 +876,132 @@ function memPost(path, body) {
     .catch(function () { clearTimeout(tm); memFail = "学習サーバーに接続できませんでした"; return null; });
 }
 var memFail = "";
+// ---- 手直しから覚える(Chrome拡張だけ)。人が直した欄を、送信・確認ボタンを押したときに見比べる。
+// 覚えるのは「欄の見出し→種類」「選んだ選択肢の文字」「直した一文(名前は伏せる)」だけ。入力した値は覚えない
+var LRN = EXT && CFG.lrn && typeof CFG.lrn === "object" ? { kinds: CFG.lrn.kinds || {}, picks: CFG.lrn.picks || {}, intros: CFG.lrn.intros || [] } : null;
+var BUSY = false, TOUCH = (EXT && window.__ffTouched) || new WeakSet(), autoV = {}, aiSet = {}, aiPicked = {}, introFact = "", learnSent = {};
+if (EXT) window.__ffTouched = TOUCH;
+var PCFG = Object.assign({}, CFG, { pick: LRN ? pickLearned : null });
+var INQ = /問い?合わ?せ|種別|用件|ご用|inquiry|category|topic|ご?相談/i;
+function nz(s) { return String(s || "").normalize("NFKC").toLowerCase().replace(/[\s・、。,.\/／()\[\]「」:：\-ー]/g, ""); }
+function groupOf(f) { return f.type === "select" || !f.name ? [f] : best.fields.filter(function (g) { return g.type === f.type && g.name === f.name; }); }
+function pickSig(f) {
+  if (f.type === "select") return uniqSig(f);
+  var g = String(f.group || "").replace(/必須|任意|複数(選択)?可?|[※＊*◆■●・:：()（）\[\]「」\s]/g, "").toLowerCase().slice(0, 50);
+  return g.length >= 2 ? "g|" + g : "";
+}
+function isInq(f) { return INQ.test(f.type === "select" ? [f.label, f.name].join(" ") : f.group || ""); }
+function pickLearned(f, texts) {
+  var s = pickSig(f), lists = [s && LRN.picks[s], isInq(f) && LRN.picks.inq], tx = texts.map(nz);
+  var sales = texts.some(function (t) { return /営業|提案|協業|提携|パートナー|協賛/.test(t); });
+  function find(t) {
+    var n = nz(t), i = n ? tx.indexOf(n) : -1; if (i >= 0) return i;
+    if (n.length < 3) return -1;
+    for (i = 0; i < tx.length; i++) if (tx[i].length >= 3 && (tx[i].indexOf(n) >= 0 || n.indexOf(tx[i]) >= 0)) return i;
+    return -1;
+  }
+  for (var a = 0; a < lists.length; a++) {
+    var list = Array.isArray(lists[a]) ? lists[a] : [];
+    for (var b = 0; b < list.length; b++) {
+      var v = list[b]; if (!Array.isArray(v) || !v.length) continue;
+      if (sales && v.every(function (t) { return /^(その他|other|お問い?合わせ)/i.test(String(t).trim()); })) continue;   // 営業向けの選択肢があるサイトでは、前に選んだ「その他」を使わない
+      var ix = v.map(find).filter(function (i, k, arr) { return i >= 0 && arr.indexOf(i) === k; });
+      if (ix.length) return f.type === "checkbox" ? ix : [ix[0]];
+    }
+  }
+  return null;
+}
+function isTouched(el) {
+  if (!el) return false; if (TOUCH.has(el)) return true;
+  if ((el.type !== "radio" && el.type !== "checkbox") || !el.name) return false;
+  return [].some.call(el.ownerDocument.querySelectorAll('input[name="' + CSS.escape(el.name) + '"]'), function (x) { return TOUCH.has(x); });
+}
+function affEl(idx) { return best.doc.querySelector('[data-aff="' + idx + '"]'); }
+function snapAuto() { plan.actions.forEach(function (a) { var el = a.op === "fill" && affEl(a.idx); if (el && !TOUCH.has(el)) autoV[a.idx] = el.value; }); }
+function watchEdits() {
+  if (EXT && window.__ffUnwatch) window.__ffUnwatch();
+  var d = best.doc, acted = false;
+  function onEdit(e) { if (e.isTrusted && !BUSY && e.target && e.target.hasAttribute && e.target.hasAttribute("data-aff")) TOUCH.add(e.target); }
+  function onClick(e) {
+    if (!e.isTrusted || BUSY) return; acted = true;
+    var b = e.target && e.target.closest && e.target.closest("button,input[type=submit],input[type=button],input[type=image],a,[role=button]"); if (!b) return;
+    var t = (b.value || b.innerText || b.getAttribute("aria-label") || b.alt || "").trim();
+    if (/戻る|リセット|クリア|閉じ|キャンセル|検索|住所/.test(t)) return;
+    if (/送信|確認|次へ|進む|申し?込|submit|send|confirm|next/i.test(t) || (b.form && /^(submit|image)$/.test(b.type))) learnNow();
+  }
+  function onSubmit(e) { if (e.isTrusted && acted) learnNow(); }
+  function onKey(e) { if (e.isTrusted) acted = true; }
+  d.addEventListener("input", onEdit, true); d.addEventListener("change", onEdit, true);
+  if (LRN) { d.addEventListener("click", onClick, true); d.addEventListener("submit", onSubmit, true); d.addEventListener("keydown", onKey, true); }
+  if (EXT) window.__ffUnwatch = function () {
+    d.removeEventListener("input", onEdit, true); d.removeEventListener("change", onEdit, true);
+    d.removeEventListener("click", onClick, true); d.removeEventListener("submit", onSubmit, true); d.removeEventListener("keydown", onKey, true);
+  };
+}
+var LEARN_KINDS = ["company", "department", "position", "fullname", "sei", "mei", "kana", "kana_sei", "kana_mei", "email", "email_confirm", "phone", "zip", "prefecture", "city", "address", "building", "website", "subject"];
+function kindsOfValue(v) {
+  function nv(s) { return nz(s).replace(/[ぁ-ゖ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); }); }
+  var n = nv(v); if (!n) return [];
+  return LEARN_KINDS.filter(function (k) { return (values[k] && nv(values[k]) === n) || (k === "address" && values.address_nobld && nv(values.address_nobld) === n); });
+}
+function learnNow() {
+  try {
+    var out = { kinds: [], picks: [], intro: "" }, doneG = {};
+    best.fields.forEach(function (f) {
+      var el = affEl(f.idx); if (!el) return;
+      if (f.type === "select" || f.type === "radio" || f.type === "checkbox") {
+        var gk = f.type === "select" ? "s" + f.idx : f.type + f.name; if (doneG[gk]) return; doneG[gk] = 1;
+        var cls = FC.classify(f), sg = pickSig(f), grp = groupOf(f);
+        if (!sg || cls === "prefecture" || cls === "agree") return;
+        if (f.type === "checkbox" && (grp.length < 2 || grp.some(function (g) { return /メルマガ|メールマガジン|ニュースレター|newsletter|配信/i.test(g.label); }))) return;
+        var by = isTouched(el), ai = grp.some(function (g) { return aiPicked[g.idx]; }); if (!by && !ai) return;
+        var v = [];
+        if (f.type === "select") {
+          var o = el.options[el.selectedIndex]; if (!el.value || !o) return;
+          if (f.options.length > 60 || f.options.filter(function (x) { return /^\s*\d+\s*[年月日時分歳]?\s*$/.test(x.t); }).length > f.options.length / 2) return;   // 生年月日・時刻など
+          v = [o.textContent];
+        } else grp.forEach(function (g) { var x = affEl(g.idx); if (x && x.checked) v.push(g.label); });
+        v = v.map(function (t) { return String(t).replace(/\s+/g, " ").trim().slice(0, 40); }).filter(Boolean).slice(0, 5);
+        if (v.length) out.picks.push({ s: sg, v: v, q: isInq(f) ? 1 : 0, u: by ? 1 : 0 });
+        return;
+      }
+      var s = uniqSig(f); if (!s || f.type === "password") return;
+      var cur = Object.prototype.hasOwnProperty.call(aiKinds, f.idx) ? aiKinds[f.idx] : FC.classify(f) || "none", val = String(el.value || "");
+      if (TOUCH.has(el)) {
+        if (!val.trim()) { if (autoV[f.idx] && cur !== "message") out.kinds.push({ s: s, k: "none", u: 1 }); return; }
+        var ms = kindsOfValue(val); if (!ms.length || ms.indexOf(cur) >= 0) return;
+        if (ms.length > 1 && ms[0] !== "email") return;   // どの項目か1つに決まらない
+        out.kinds.push({ s: s, k: ms[0], u: 1 });
+      } else if (aiSet[f.idx] && val && val === autoV[f.idx] && cur !== "none") out.kinds.push({ s: s, k: cur, u: 0 });   // AIの判断がそのまま送られた
+    });
+    out.intro = editedIntro();
+    ["kinds", "picks"].forEach(function (g) { out[g] = out[g].filter(function (x) { var j = JSON.stringify(x), key = g + x.s; if (learnSent[key] === j) return false; learnSent[key] = j; return true; }); });
+    if (out.intro && learnSent.intro === out.intro) out.intro = ""; else if (out.intro) learnSent.intro = out.intro;
+    if (out.kinds.length || out.picks.length || out.intro) extSend({ t: "learn", items: out });
+  } catch (e) { /* 学習の失敗で送信を邪魔しない */ }
+}
+// 人が書き直した書き出し文を取り出し、相手の会社名・大会名などを伏せ字にする。自社情報が入っている文は覚えない
+function editedIntro() {
+  if (!usesIntro) return "";
+  var MK = "\u0001", pm = FC.planFill(best.fields, makeValues(MK), PCFG, aiKinds).actions.filter(function (a) { return a.op === "fill" && String(a.value).indexOf(MK) >= 0; })[0];
+  var el = pm && affEl(pm.idx); if (!el || el.tagName !== "TEXTAREA" || !TOUCH.has(el)) return "";
+  var p = String(pm.value).split(MK), cur = String(el.value).replace(/\r\n/g, "\n");
+  var pre = (p[0].trim().split("\n").pop() || "").slice(-30), post = (p[1].trim().split("\n")[0] || "").slice(0, 30);
+  var a = pre ? cur.indexOf(pre) : 0; if (a < 0) return ""; a += pre.length;
+  var z = post ? cur.indexOf(post, a) : cur.length; if (z < 0) return "";
+  var t = cur.slice(a, z).replace(/\s+/g, " ").trim();
+  if (t.length < 15 || t.length > 200 || t === String(introText || "").replace(/\s+/g, " ").trim() || /https?:|www\.|@|[<>{}]|\d{5,}/.test(t)) return "";
+  var core = function (s) { return String(s || "").replace(/株式会社|有限会社|合同会社|\(株\)|（株）|\s/g, ""); };
+  if ([core(values.company), values.sei, values.mei, values.fullname, values.phone].some(function (x) { return x && x.length >= 2 && t.indexOf(x) >= 0; })) return "";
+  var hide = [company, core(company)];
+  String(introFact).replace(/[一-龥々ァ-ヶーA-Za-z0-9０-９]{2,}/g, function (w) {
+    var r = w.replace(/オフィシャル|公式|特別|ゴールド|メイン|スポンサー|パートナー|サポーター|サプライヤー|協賛|後援|支援|イベント|活動|開催|事業|地域|社会|貢献|キャンペーン/g, " ").trim().split(/\s+/);
+    r.forEach(function (x) { if (x.length >= 2) hide.push(x); }); return w;
+  });
+  hide.filter(function (x) { return x && x.length >= 2; }).sort(function (x, y) { return y.length - x.length; }).forEach(function (x) { t = t.split(x).join("〇〇"); });
+  t = t.replace(/([「『"])[^」』"]{1,40}([」』"])/g, "$1〇〇$2").replace(/[A-Za-z0-9０-９]{2,}/g, "〇〇").replace(/(〇〇)+/g, "〇〇");
+  return t.length >= 15 ? t : "";
+}
 function memLoad() { return memPost("/memory", {}).then(function (j) { return (j && j.mem && typeof j.mem === "object") ? j.mem : {}; }); }
 // 入力のやり直し: 前の計画で入れた値と新しい計画の値が違う欄だけを直す。人が書き換えた欄(今の値が前に入れた値と違う)は触らない
 function reconcile(oldPlan, newPlan) {
@@ -867,6 +1010,7 @@ function reconcile(oldPlan, newPlan) {
   newPlan.actions.forEach(function (a) {
     newIdx[a.idx] = 1;
     var el = best.doc.querySelector('[data-aff="' + a.idx + '"]'); if (!el) return;
+    if (isTouched(el)) { if (a.op === "fill" && oldV[a.idx] !== a.value) edited = true; return; }   // 人が触った欄・選択肢はそのまま
     if (a.op !== "fill") { if (oldV[a.idx] == null) changed.push(a); return; }
     if (oldV[a.idx] == null) { if (!el.value) changed.push(a); return; }   // 新しく分かった欄(空のときだけ入れる)
     if (oldV[a.idx] === a.value) return;
@@ -876,7 +1020,7 @@ function reconcile(oldPlan, newPlan) {
   // 前は入れたが、新しい計画では入れない欄(例: 別の欄が本文だと分かった)は、人が触っていなければ空に戻す
   Object.keys(oldV).forEach(function (k) {
     if (newIdx[k]) return; var el = best.doc.querySelector('[data-aff="' + k + '"]');
-    if (el && String(el.value) === String(oldV[k])) changed.push({ idx: +k, op: "fill", value: "" });
+    if (el && !isTouched(el) && String(el.value) === String(oldV[k])) changed.push({ idx: +k, op: "fill", value: "" });
   });
   applyActions(best.doc, changed);
   return { changed: changed.filter(function (a) { return a.value !== ""; }), edited: edited };
@@ -1030,14 +1174,14 @@ async function companyFacts(onProgress) {
 async function researchIntro(company) {
   toast(["相手の会社の取り組み(協賛・イベントなど)を調べています…"], "ok");
   var cf = await companyFacts(function (n) { toast(["相手の会社の取り組み(協賛・イベントなど)を調べています…(" + n + "ページ目まで)"], "ok"); });
-  var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "" });
+  var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "", examples: LRN ? LRN.intros : [] });
   if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", ok: true, pages: cf.pages };
   // 相手のサイトで見つからなかったら、「株式会社〇〇 協賛」のようにWeb検索で探す
   if (AI.web !== false && company) {
     toast(["相手のサイトで見つからなかったので、Web検索で協賛などを探しています…"], "ok");
     var ws = await aiWebSearch(company);
     if (ws && ws.fact) {
-      var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "" });
+      var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "", examples: LRN ? LRN.intros : [] });
       if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, ok: true, pages: cf.pages, web: ws.source || "Web検索" };
     }
   }
@@ -1148,15 +1292,28 @@ var aiKinds = Object.assign({}, preKinds);
 var unk = best.fields.filter(function (f) { var k = FC.classify(f); return !Object.prototype.hasOwnProperty.call(preKinds, f.idx) && (!k || k === "none") && f.type !== "checkbox" && f.type !== "radio" && !f.value; });
 var sigCount = {}; best.fields.forEach(function (f) { var s = memSig(f); if (s) sigCount[s] = (sigCount[s] || 0) + 1; });
 var uniqSig = function (f) { var s = memSig(f); return s && sigCount[s] === 1 ? s : ""; };   // 同じ見出しの欄が複数ある(姓・名など)ものは記憶しない・使わない
+// 手直しから覚えたこと(Chrome拡張の中だけに保存): 欄の見出し → 何を入れる欄か
+if (LRN) {
+  var nL = 0;
+  best.fields.forEach(function (f) {
+    if (f.type === "checkbox" || f.type === "radio" || f.type === "select") return;
+    var s = uniqSig(f), k = s && Object.prototype.hasOwnProperty.call(LRN.kinds, s) ? LRN.kinds[s] : "";
+    if (!k) return; aiKinds[f.idx] = k; nL++;
+  });
+  unk = unk.filter(function (f) { return !Object.prototype.hasOwnProperty.call(aiKinds, f.idx); });
+  if (nL) aiNotes.push("これまでの手直しから覚えた欄: " + nL + "件");
+}
 if (MEM && unk.length) {
   var mem = await memLoad(), nMem = 0;
   unk = unk.filter(function (f) { var s = uniqSig(f); if (s && mem[s]) { if (mem[s] !== "none") aiKinds[f.idx] = mem[s]; nMem++; return false; } return true; });
   if (nMem) aiNotes.push("社内の学習から判断した欄: " + nMem + "件");
 }
 // ① ルール(と学習)で分かる欄を、すぐに入力する
-var plan = FC.planFill(best.fields, values, CFG, aiKinds);
+var plan = FC.planFill(best.fields, values, PCFG, aiKinds);
+watchEdits();
 applyActions(best.doc, plan.actions);
 var fx = fixInvalid(best.doc, plan.actions);
+snapAuto();
 if (AI && ((AI.classify && unk.length) || introPending)) toast(["✓ " + plan.filled.length + "項目を入力しました" + (company ? "(" + company + ")" : ""), AI.classify && unk.length ? "AIで残りの欄を確認しています…" : "", introPending ? "書き出し文を調べています…(終わったら本文に入れます。そのまま待っても、先に確認を始めてもかまいません)" : ""].filter(Boolean), "ok");
 // ② ルールで分からなかった欄をAIに聞いて、分かった欄だけ足して入力する(すでに人が書いた欄は触らない)
 var nBefore = Object.keys(aiKinds).length;
@@ -1166,7 +1323,7 @@ if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
     var learn = [];
     Object.keys(cr.kinds).forEach(function (k) {
       var kd = cr.kinds[k]; if (!kd) return;
-      if (kd !== "none") aiKinds[+k] = kd;
+      if (kd !== "none") { aiKinds[+k] = kd; aiSet[+k] = 1; }
       var f = best.fields.filter(function (x) { return x.idx === +k; })[0], s = f && uniqSig(f); if (s) learn.push({ s: s, k: kd });
     });
     var nAi = Object.keys(cr.kinds).filter(function (k) { return cr.kinds[k] && cr.kinds[k] !== "none"; }).length; if (nAi) aiNotes.push("AIが判断した欄: " + nAi + "件");
@@ -1175,9 +1332,9 @@ if (AI && AI.classify && unk.length) {   // 自社情報・本文は送らない
 }
 if (Object.keys(aiKinds).length > nBefore) {
   // AIの判断を足して全体を計算し直し、最初の入力と違うところだけ直す(件名欄が見つかったら本文の先頭の件名を外す、など)
-  var plan2 = FC.planFill(best.fields, values, CFG, aiKinds), rc = reconcile(plan, plan2);
+  var plan2 = FC.planFill(best.fields, values, PCFG, aiKinds), rc = reconcile(plan, plan2);
   var fx2 = fixInvalid(best.doc, rc.changed); fx.fixed = fx.fixed.concat(fx2.fixed); fx.bad = fx.bad.concat(fx2.bad);
-  plan = plan2;
+  plan = plan2; snapAuto();
 }
 if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空のままなら、AIに「営業として無難な選択肢」を選ばせる(選択肢の文言だけを送る)
   var qs = [], seenR = {};
@@ -1194,13 +1351,17 @@ if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空
   if (qs.length) {
     var chr = await aiCall("/choose", { questions: qs.slice(0, 10).map(function (x) { return { q: x.q, label: x.label, options: x.options }; }) });
     var nPick = 0;
+    BUSY = true;
     if (chr && chr.picks) qs.forEach(function (x) {
       var ix = chr.picks[x.q]; if (ix == null) return;
+      if (x.kind === "select" ? isTouched(x.el) : x.els.some(isTouched)) return;
+      aiPicked[x.q] = 1;
       try {
         if (x.kind === "select") { var o = x.el.options[ix]; if (o) { x.el.value = o.value; x.el.dispatchEvent(new Event("input", { bubbles: true })); x.el.dispatchEvent(new Event("change", { bubbles: true })); nPick++; } }
         else if (x.els[ix]) { x.els[ix].click(); nPick++; }
       } catch (err) { /* noop */ }
     });
+    BUSY = false;
     if (nPick) { aiNotes.push("AIが必須の選択項目を" + nPick + "件選びました(内容を確認してください)"); plan.unfilled = plan.unfilled.filter(function (u) { return !/^(select|radio):/.test(u); }); }
   }
 }
@@ -1210,9 +1371,10 @@ if (introPending) {
   if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
   else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
   else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + "で、書き出し文に使える具体的な取り組みが見つかりませんでした" + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  if (rI.intro) introFact = rI.fact || "";
   if (introText) {
-    var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, CFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;
-    plan = plan3;
+    var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, PCFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;
+    plan = plan3; snapAuto();
     if (edited) aiNotes.push("本文が書き換えられていたため、書き出し文は入れませんでした(入れる場合は次の文を使ってください:「" + introText + "」)");
     values = values3;
   }

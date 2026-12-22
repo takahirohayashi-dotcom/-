@@ -18,6 +18,9 @@
   .note { border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; font-size: 12px; white-space: pre-line; }
   .note.ok { background: #ecfdf3; border: 1px solid #b7e4c7; } .note.warn { background: #fff7ed; border: 1px solid #fed7aa; } .note.err { background: #fff1f0; border: 1px solid #f5b5ad; }
   .foot { color: var(--mute); font-size: 11.5px; margin-top: 12px; }
+  details { margin-top: 10px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; } summary { cursor: pointer; font-weight: 600; }
+  ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 240px; overflow: auto; } li { display: flex; gap: 6px; align-items: flex-start; border-top: 1px solid var(--line); padding: 6px 0; font-size: 12px; } li span { flex: 1; word-break: break-all; }
+  li button { width: auto; margin: 0; padding: 0 8px; font-size: 12px; } label.sw { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
   [hidden] { display: none !important; }
 </style></head>
 <body>
@@ -40,6 +43,13 @@
   <div class="note warn" id="notice" hidden></div>
   <button id="rerunBtn">↻ このページで入力</button>
   <button id="toolBtn">ツールの画面を開く</button>
+  <details id="learnBox">
+    <summary>🧠 覚えたこと(<span id="learnN">0</span>件)</summary>
+    <label class="sw"><input type="checkbox" id="learnOn"> 手直しから覚える</label>
+    <div class="url">入力を直して送信・確認ボタンを押すと、次から同じように入力します。覚えるのは欄の見出し・選んだ選択肢・一文の書き方だけです(名前やメールなど入力した値は保存しません)。一文のお手本は会社名などを〇〇に伏せて、AI(Gemini)に渡します。</div>
+    <ul id="learnList"></ul>
+    <button id="learnClear" hidden>覚えたことをすべて消す</button>
+  </details>
   <div class="foot">送信ボタンは必ずご自身で押してください(この拡張は送信しません)。画像認証(CAPTCHA)があるフォームもご自身で対応してください。<br>入力した内容は送信前に必ず確認してください。</div>
   <script src="sidepanel.js"></script>
 </body></html>
