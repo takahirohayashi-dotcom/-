@@ -73,7 +73,7 @@ function learnAdd(items, host) {
         e.list.sort((a, b) => b.u - a.u || b.t - a.t); e.list = e.list.slice(0, s === "inq" ? 12 : 5);
       });
     });
-    if (okText(items.intro, 220) && !l.intros.some((y) => y.x === items.intro)) { l.intros.unshift({ x: items.intro, t: now }); l.intros = l.intros.slice(0, 5); n++; }
+    if (okText(items.intro, 330) && !l.intros.some((y) => y.x === items.intro)) { l.intros.unshift({ x: items.intro, t: now }); l.intros = l.intros.slice(0, 5); n++; }
     trim(l.kinds, 500); trim(l.picks, 300);
     return n;
   });

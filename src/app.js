@@ -5,11 +5,13 @@ const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSO
 const SENDER_FIELDS = [["company", "会社名"], ["department", "部署"], ["position", "役職"], ["website", "自社サイトURL"],
   ["sei", "姓"], ["mei", "名"], ["kana_sei", "セイ"], ["kana_mei", "メイ"], ["email", "メールアドレス"], ["phone", "電話番号"],
   ["zip", "郵便番号"], ["prefecture", "都道府県"], ["address", "住所"]];
+const OLD_ANGLE = "イベントへの協賛・タイアップのご提案", ANGLE = "展示会ブース・ポップアップ・新商品PRなどを、貴社に合わせて企画から提案";
+const NOTE_COLS = ["きっかけ", "出展情報"];   // この名前の列があれば、提案の一文の材料としてAIに渡す(公開情報だけを書いてもらう)
 const DEFAULT_SETTINGS = {
   sender: Object.fromEntries(SENDER_FIELDS.map(([k]) => [k, ""])),
   subject: "{company}様へのご提案のご相談", message: FC.DEFAULT_MESSAGE,
   inquiry_type_prefer: ["営業", "提案", "協業", "パートナー", "法人", "その他", "other"], templates: [],
-  ai: { url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" },
+  ai: { url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: ANGLE, introFallback: "", style: "proposal", cases: null },
 };
 const STATUS_LABEL = { done: ["済", "done"], skipped_by_user: ["スキップ", "skip"], needs_check: ["要確認", "bad"] };
 let SETTINGS, TEAM = [], TPL = [], LEADS = { headers: [], rows: [], ccol: "", ucol: "" }, SEL = new Set(), RESULTS = [], RESMAP = new Map(), BM_MIN = "";
@@ -28,7 +30,7 @@ function collectSettings() {
   document.querySelectorAll("[data-k]").forEach(i => { s.sender[i.dataset.k] = i.value.trim(); });
   s.subject = $("subject").value.trim(); s.message = $("message").value;
   s.inquiry_type_prefer = $("prefer").value.replace(/、/g, ",").split(",").map(x => x.trim()).filter(Boolean);
-  s.ai = { web: $("aiWeb").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
+  s.ai = { web: $("aiWeb").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), style: $("aiStyle").value, cases: (v => (JSON.stringify(v) === JSON.stringify(window.__CASES || []) ? null : v))($("aiCases").value.split("\n").map(x => x.trim()).filter(Boolean)), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
   return s;
 }
 function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
@@ -60,7 +62,7 @@ function delTpl() {
 }
 function preview() {
   saveSettings(false);
-  const v = FC.buildValues(SETTINGS, { _company: "サンプル株式会社" });
+  const v = FC.buildValues(SETTINGS, { _company: "サンプル株式会社", ai_intro: "(ここに、AIが相手に合わせた一文を入れます)" });
   const p = $("pv"); p.hidden = false; p.textContent = "【件名】" + v.subject + "\n\n" + v.message;
   const bad = FC.unresolved(v.subject + "\n" + v.message);
   say("setMsg", bad.length ? "⚠ 未設定の差し込み: " + bad.map(w => "{" + w + "}").join("、") + "(リストの列名と一致する場合のみ実行時に置き換わります)" : "", "err");
@@ -68,11 +70,17 @@ function preview() {
 
 // ================================================================ ブックマークレット
 let BM_VER = "";
+// 提案まで書くときに使う自社の事例(未設定なら会社共通の事例)。「きっかけだけ」のときは渡さない
+function aiCases(ai) {
+  if (ai.style === "hook") return undefined;
+  const c = (Array.isArray(ai.cases) ? ai.cases : window.__CASES || []).map(x => String(x).replace(/[<>{}]/g, "").slice(0, 140)).filter(x => x.length >= 6).slice(0, 12);
+  return c.length ? c : undefined;
+}
 function bmCfg() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
-  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false };
-  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 60), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false };
+  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 80), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false, cases: aiCases(ai) };
+  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 80), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false, cases: aiCases(ai) };
   // 会社のサーバー(URL+合言葉)があれば、社内で共有する学習にも使う(自分のキー方式でも)
   if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.mem = { url: ai.url.replace(/\/+$/, ""), token: ai.token };
   // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
@@ -166,7 +174,8 @@ function usedCols() {
 }
 function payload(n) {
   const i = rowInfo(n), r = {}; usedCols().forEach(k => { r[k] = LEADS.rows[n][k]; });
-  const obj = { c: i.company, u: i.url, r };
+  const obj = { c: i.company, u: i.url, r }, nc = NOTE_COLS.find(k => LEADS.headers.includes(k));
+  const note = nc && /\{ai_intro\}/.test((SETTINGS.subject || "") + (SETTINGS.message || "")) ? String(LEADS.rows[n][nc] || "").replace(/\s+/g, " ").trim().slice(0, 100) : ""; if (note) obj.n = note;
   return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 function leadHref(n) { return rowInfo(n).url.split("#")[0] + "#ff=" + payload(n); }
@@ -307,7 +316,10 @@ async function init() {
   $("senderGrid").innerHTML = SENDER_FIELDS.map(([k, l]) => `<label>${l}<input data-k="${k}"></label>`).join("");
   document.querySelectorAll("[data-k]").forEach(i => { i.value = SETTINGS.sender[i.dataset.k] || ""; });
   $("subject").value = SETTINGS.subject; $("message").value = SETTINGS.message; $("prefer").value = SETTINGS.inquiry_type_prefer.join(", ");
-  SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: "イベントへの協賛・タイアップのご提案", introFallback: "" }, SETTINGS.ai || {});
+  SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: ANGLE, introFallback: "", style: "proposal", cases: null }, SETTINGS.ai || {});
+  if (SETTINGS.ai.angle === OLD_ANGLE) SETTINGS.ai.angle = ANGLE;   // 初期値のまま使っていた人は、新しい初期値にする
+  $("aiStyle").value = SETTINGS.ai.style === "hook" ? "hook" : "proposal"; $("aiCases").value = (Array.isArray(SETTINGS.ai.cases) ? SETTINGS.ai.cases : window.__CASES || []).join("\n");
+  $("aiCasesReset").onclick = () => { $("aiCases").value = (window.__CASES || []).join("\n"); say("aiMsg", "会社共通の事例に戻しました(保存を押してください)", "good"); };
   $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiWeb").checked = SETTINGS.ai.web !== false; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
   $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiModel").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
   $("aiUrl").value = SETTINGS.ai.url; $("aiToken").value = SETTINGS.ai.token; $("aiClassify").checked = !!SETTINGS.ai.classify; $("aiJudge").checked = !!SETTINGS.ai.judge; $("aiIntro").checked = !!SETTINGS.ai.intro;

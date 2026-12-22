@@ -66,18 +66,21 @@
   </details>
   <details class="sub" id="aiBox"><summary>AI(Gemini)連携(任意・自分の無料キーで使えます)</summary>
     <p class="hint" style="margin:6px 0">AIが、ルールで分からない入力欄の判断・必須の選択肢の選択・「このリンクは違うかも」の判定・相手に合わせた書き出し文を手伝います。
-      AIに送るのは<b>入力欄の名前・選択肢・相手のページの公開文章だけ</b>で、あなたの名前・メール・電話・本文・リストの内容は送りません。</p>
+      AIに送るのは<b>入力欄の名前・選択肢・相手のページの公開文章・下の「自社の事例」と「方向性」・リストの「きっかけ」列だけ</b>で、あなたの名前・メール・電話・本文・リストのほかの列は送りません。</p>
     <label>自分の Gemini キー(Google AI Studio で無料発行。「AQ.」や「AIza」で始まるもの)<input id="aiKey" type="password" autocomplete="off" placeholder="AQ.… または AIza…"></label>
     <div class="hint">キーの発行: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio を開く</a><br>🔒 キーはこのブラウザの中と、作ったブックマークの中にだけ保存されます。<b>請求先(支払い方法)を登録していない無料のキー</b>を使い、<b>ブックマークのURLやキーを人に渡したり画面写真に写したりしないでください。</b>漏れたときは Google AI Studio でそのキーを削除して作り直してください。
       無料のキーでは、送った内容がGoogleのサービス改善に使われることがあります(そのため公開情報だけを送る作りにしています)。</div>
     <div class="row" style="margin:8px 0 0"><label class="chk"><input type="checkbox" id="aiClassify"> 入力欄・必須の選択肢をAIで判断</label>
       <label class="chk"><input type="checkbox" id="aiJudge"> 「このリンクは違うかも」をAIで判断</label>
-      <label class="chk"><input type="checkbox" id="aiIntro"> 本文の <code>{ai_intro}</code> に相手に合わせた1文を入れる</label>
+      <label class="chk"><input type="checkbox" id="aiIntro"> 本文の <code>{ai_intro}</code> に相手に合わせた一文を入れる</label>
       <label class="chk"><input type="checkbox" id="aiWeb"> 相手のサイトで見つからないときは、Web検索(「株式会社〇〇 協賛」など)でも探す</label></div>
     <p class="hint" style="margin:2px 0 0">Web検索は Gemini の検索機能を使います(無料のキーで1日500回まで。送るのは相手の会社名とサイトのアドレスだけ)。検索で見つけた内容は通知に出典を出すので、必ず確認してください。請求先を登録したキーでは、上限を超えると料金がかかることがあります。</p>
     <p class="hint" id="aiIntroHint" style="margin:4px 0 0"></p>
-    <label>書き出し文の方向性(AIが相手の協賛・イベント・地域活動などを調べて、この方向で1文を作ります)<input id="aiAngle" placeholder="例: イベントへの協賛・タイアップのご提案"></label>
-    <label>調べても使える取り組みが見つからなかったときの書き出し文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>
+    <label>一文の書き方<select id="aiStyle"><option value="proposal">提案まで書く(「貴社の〇〇でしたら、弊社の△△のように、こういう施策ができます」)</option><option value="hook">きっかけだけ書く(「〇〇のお取り組みを拝見し、ご連絡いたしました」)</option></select></label>
+    <label><span class="block">自社の事例(1行に1つ「事例の名前：内容」。AIはこの中から相手に近いものを1つ選びます。<b>社外に出してよい内容だけ</b>書いてください) <button type="button" class="sm" id="aiCasesReset">会社共通の事例に戻す</button></span><textarea id="aiCases" style="min-height:150px;font-size:12.5px"></textarea></label>
+    <p class="hint" style="margin:2px 0 0">💡 リストに「<b>きっかけ</b>」という列を作り、「〇〇展2026に出展」「渋谷でポップアップ開催」のように書いておくと、AIがそれを最優先で使います(相手のページにも渡るので、公開情報だけを書いてください)。</p>
+    <label>提案の方向性<input id="aiAngle" placeholder="例: 展示会ブース・ポップアップ・新商品PRなどを、貴社に合わせて企画から提案"></label>
+    <label>調べても使える取り組みが見つからなかったときの一文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>
     <div class="row" id="aiTestRow" style="margin-top:8px"><a class="bm" id="aiTestLink" href="#" draggable="true">🔑 Gemini接続テスト</a><button id="aiTestCopy" class="sm">ドラッグできないときはURLをコピー</button><button id="aiTest" class="sm" hidden>この画面で接続テスト</button><button id="aiAddIntro" class="sm">本文の先頭に {ai_intro} を追加</button></div>
     <div class="hint" id="aiTestNote" style="margin-top:4px"></div>
     <div class="msg" id="aiMsg"></div>
