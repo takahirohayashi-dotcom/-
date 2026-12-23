@@ -104,7 +104,11 @@ async function proposal(call, b, cases0, types) {
   const items = [["note", note], ["page", data.title], ["page", data.about]].concat(facts.map((x, i) => [i, x])).filter(x => x[1]).map(x => ({ at: x[0], raw: x[1], n: nfk(x[1]) }));
   const src = items.map(x => x.n).join(" "), angle = clip(b.angle, 80);
   const fixed = Number.isInteger(b.type) && types[b.type] ? b.type : -1;   // 種類の指定があればそれだけ。なければAIが相手に合わせて選ぶ
-  const show = types.map((t, i) => i).filter(i => fixed < 0 || i === fixed), sceneT = show.filter(i => isScene(lay[i].ex)), plainT = show.filter(i => !isScene(lay[i].ex)), needCase = show.some(i => lay[i].mode !== "none");
+  // おまかせのとき: 出展・ポップアップ・新商品の情報があれば、協賛の種類は候補から外す(スポンサーのお知らせより、提案につながる話題を使う)
+  // メニューの「新商品」「展示会情報」のような見出しだけのものは、話題に数えない
+  const isTopic = r => r.length >= 12 && (/出展|出店|見本市|ポップアップ/.test(r) || /新商品|新製品|新発売|発売/.test(r) && /[「『"“]|発売(?:開始|決定|します|しました)|(?:を|に)発売/.test(r));
+  const isSp = t => /協賛|スポンサー/.test(t.n) && !/出展|商品/.test(t.n), better = fixed < 0 && types.some(t => !isSp(t)) && items.some(x => x.at !== "page" && isTopic(x.raw));
+  const show = types.map((t, i) => i).filter(i => (fixed < 0 ? !(better && isSp(types[i])) : i === fixed)), sceneT = show.filter(i => isScene(lay[i].ex)), plainT = show.filter(i => !isScene(lay[i].ex)), needCase = show.some(i => lay[i].mode !== "none");
   const base = "問い合わせフォームから送る営業文の中に入れる、相手の会社だけに向けた文を日本語で作ってください。読んだ担当者が「自社のことを考えてくれている」と感じて、返事をしたくなることが目的です。\n" + SAFETY + "\n" +
     "いちばん大切なこと: 適当なことを書かない。貴社について書いてよい事実は、資料(data)にはっきり書かれていることだけ。推測・一般論・知っているつもりの知識で、貴社の事業・商品の特徴・実績・考え方を書かない。\n" +
     "やり方: " + (fixed < 0 ? "下の「種類」から、相手の会社にいちばん合うものを1つ選び(typeに番号)、" : "下の「種類」(typeは" + fixed + ")の") + "例文を相手の会社に当てはめて書き換える。\n" +
@@ -122,7 +126,7 @@ async function proposal(call, b, cases0, types) {
     " 悪い例: 「物流の取り組みを体験できる施策」(何が見えるのか分からない。取り組み・仕組み・サービス・価値は、そのままでは体験できない)\n" +
     " 良い例(物流の会社の場合。この文は写さない): 「夜の倉庫の真ん中に立っているような景色に囲まれて、頭の上を荷物が流れていく」\n" +
     "・機材の名前や寸法(LED、センサー、5面、7mなど)は、例文に無ければ書かない。\n" : "") +
-    "・例文に出てくる会社名・催し・商品・場面は見本なので使わない。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
+    "・例文に出てくる会社名・催し・商品・場面と、相手を説明する言葉は見本なので使わない。貴社の事実に合わせて、後半の言葉も選び直す(スポーツチームとの契約を「イベントへの協賛」と書くような食い違いを作らない)。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
     "・弊社の事例・実績は書かない(あとから決まった文が自動で付く)。ただし例文に " + SLOT + " とあれば、その文字を " + SLOT + " のまま残す。\n" +
     "・例文より偉そうな言い方や、言い切り・自慢・指南に聞こえる言い方にしない。効果を約束しない。相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない。\n" +
     "・noteがあれば、それを最優先で使う。同じような事実なら新しいものを選ぶ。今日は" + today + "。終わった催しを「ご出展される」のようにこれからの予定として書かない。時期が分からなければ「〇〇へのご出展を拝見し」のように時期に触れない。\n" +
@@ -137,7 +141,7 @@ async function proposal(call, b, cases0, types) {
     let o = await call(base + (why ? "\n前回の案は次の理由で使えませんでした。直して作り直してください: " + why : ""), schema);
     let s = clip(o.intro, 600); if (!s && !keep) return { intro: "", kind: "none", fact: "" };
     if (fixed >= 0) o.type = fixed;
-    let L = lay[o.type], it = null; const max = L ? Math.min(400, Math.max(isScene(L.ex) ? 200 : 130, Math.round(L.ex.length * 1.5))) : 400;
+    let L = show.indexOf(o.type) >= 0 ? lay[o.type] : null, it = null; const max = L ? Math.min(400, Math.max(isScene(L.ex) ? 200 : 130, Math.round(L.ex.length * 1.5))) : 400;
     if (s.length > max) { const k = s.slice(0, max).lastIndexOf("。"); s = k >= max * 0.6 ? s.slice(0, k + 1) : s; }
     if (L && L.lock >= 0) o.case = L.lock;
     if (L && L.mode === "token" && s.split(SLOT).length === 2) {   // 事例の説明の部分は、AIが何を書いても例文の言葉に戻す
@@ -163,7 +167,7 @@ async function proposal(call, b, cases0, types) {
 // 見直し役: 文の中で、資料に無いのに貴社の事実として書かれている部分を探す(想像・感想は対象外)。失敗したら「見直していない」と分かるようにする
 async function verify(call, s, data, cs, scene) {
   const p = "営業文の校閲をしてください。文(text)の中に、資料(data)に書かれていないのに、相手の会社(貴社)の事実として書かれている部分があれば、textからそのまま抜き出してngに入れてください(無ければ空の配列)。\n" + SAFETY + "\n" +
-    "・事実として調べるもの: 催しの名前・出展・協賛・商品名・商品の特徴・事業内容・実績・取り組み・時期。\n・対象にしないもの: 「〜があったら」「〜そうだな」「想像しておりました」「ご提案できないかと」などの想像や提案、「惹かれ」などの感想、弊社についての文、挨拶。\n・表記の小さな違いや、ふつうの敬語の言い換えは問題にしない。\n" +
+    "・事実として調べるもの: 催しの名前・出展・協賛・商品名・商品の特徴・事業内容・実績・取り組み・時期。\n・対象にしないもの: 「〜があったら」「〜そうだな」「想像しておりました」「ご提案できないかと」などの想像や提案、「惹かれ」などの感想、弊社についての文、挨拶。ただし「地域に根ざした」「〜への協賛」のように相手を説明している言葉は、感想の文の中にあっても調べる。\n・表記の小さな違いや、ふつうの敬語の言い換えは問題にしない。\n" +
     (!scene ? "次に、文の前と後ろのつながりがおかしい、または日本語として意味が通らない所があれば、oddに理由を30字以内で書いてください(問題なければ空文字)。細かい好みや、内容がおおまかなことは指摘しない。\n" :
     "次に、想像や提案として書かれた場面を読んで、次のどれかに当てはまればoddに理由を30字以内で書いてください(問題なければ空文字)。\n" +
     "・来場者の目に何が見えるのか思い浮かばない(「取り組みを体験できる」のように、目に見えないものをそのまま体験させている)\n・文の前と後ろがつながっていない\n" +
@@ -263,6 +267,9 @@ function badProposal(s0, o, src, cases, angle, L, max, it) {
   if (ev.length) return "資料にも事例にも無い催しの名前(" + ev[0] + ")が入っています";
   const q = (s.match(/[「『][^」』]{2,40}[」』]/g) || []).map(x => x.slice(1, -1)).filter(x => ok.indexOf(nfk(x)) < 0); if (q.length) return "資料に無い名前(「" + q[0] + "」)が入っています";
   const seen = s.match(/^[^。]*?拝見/), un = seen ? unknownWord(seen[0], src + nfk(c)) : ""; if (un) return "「拝見し」までの事実の部分に、資料に無い言葉(" + un + ")が入っています";
+  // 相手を説明する言葉(「地域に根ざした」など)は、感想の部分でも資料に必要。例文の言葉の使い回しや、決めつけを防ぐ
+  const rest = c ? s.split(caseName(c)).join("") : s, ch = (rest.match(/地域|地元|地方|伝統|歴史|老舗|環境|社会貢献|サステナ[ァ-ヶー]*|文化|教育|若者|若い|子ども|子供|家族|健康|世界中|最先端|革新|先進|人気|話題|業界|国内|挑戦|情熱|こだわり|想い|理念/g) || []).find(x => src.indexOf(nfk(x)) < 0);
+  if (ch) return "「" + ch + "」は貴社の資料に書かれていません(例文の言葉でも、貴社に当てはまるか分からない説明は使わない)";
   // 事例の「見せ方」の説明や、指示の見本を写していないか
   const how = cases.map(q => nfk(String(q).split(/[：:]/).slice(1).join(" ").replace(/[（(][^（()）]*[)）]\s*$/, ""))), cp = (() => { for (const h of how) for (let k = 0; k + 12 <= h.length; k++) { const w = h.slice(k, k + 12); if (body.indexOf(w) >= 0 && nfk(ex).indexOf(w) < 0 && src.indexOf(w) < 0) return w; } return ""; })();
   if (cp) return "弊社の事例の説明(「" + cp + "」)を写さない";
