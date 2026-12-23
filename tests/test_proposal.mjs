@@ -141,4 +141,14 @@ x = await run([good], { examples: [{ x: "〇〇を拝見し、こんな場面が
   x = await run([Object.assign({}, g, { intro: g.intro.replace("「エコプロ EARTH」へのご出展", "エコプロ EARTH") }), g], F); ok(/催しの名前だけ/.test(x.prompts[1] || ""), "「エコプロ EARTHを拝見」ではなく「へのご出展を拝見」にさせる");
   x = await run([Object.assign({}, g, { intro: g.intro.replace("貴社サービスの", "夜の倉庫で貴社サービスの") }), g], F); ok(x.prompts.length === 2, "指示の見本を写したら書き直させる");
 }
+// ---- 「〜を拝見しました。〜でしたら、お力になれることが…」の形(今の共通の例文)
+{
+  const F = { company: "株式会社フェイガー", title: "株式会社フェイガー", text: "農業由来のカーボンクレジットの生成・販売", facts: ["「エコプロ EARTH」に出展します"], types: shared }, h = "貴社の「エコプロ EARTH」へのご出展を拝見しました。", e = "でしたら、お力になれることがあるのではと思い、ご連絡いたしました。";
+  for (const [i, u] of [[0, "展示会のブースや、サービスのPRイベント"], [1, "サービスのプロモーションや、ポップアップイベント"], [2, "会場の空間演出や、集客のイベント"], [4, "サービスのプロモーションや、集客のイベント"]]) {
+    x = await run([{ type: i, fact: "「エコプロ EARTH」に出展", kind: "expo", look: "", case: 2, intro: h + u + e }], Object.assign({}, F, { type: i }));
+    ok(x.prompts.length === 1 && x.r.intro === h + u + e + "弊社では渋谷PARCOでのMinecraft 15周年フォトブースなどを手がけております。", shared[i].n + ": " + x.r.intro);
+    if (!i) ok(x.r.seg.map(q => q[0]).join("") === "fgc" && x.r.seg[0][1] === h, "色分け: 事実は「拝見しました。」まで");
+  }
+  x = await run([{ type: 0, fact: "「エコプロ EARTH」に出展", kind: "expo", look: "", case: 2, intro: h + "展示会のブース" + "でしたら、最適な施策をご提案できます。" }, { type: 0, fact: "「エコプロ EARTH」に出展", kind: "expo", look: "", case: 2, intro: h + "展示会のブース" + e }], Object.assign({}, F, { type: 0 })); ok(x.prompts.length === 2 && x.r.intro.includes("お力になれる"), "「でしたら」のあとが言い切りなら書き直させる");
+}
 process.exit(bad ? 1 : 0);
