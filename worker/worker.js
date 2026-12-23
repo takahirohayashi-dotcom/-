@@ -71,6 +71,13 @@ function slotize(ex, cases) {
   const b = ex.match(/(?:弊社|当社)(?:では|が|の|で|は|に)?、?([〇○◯]{2,})/); if (b) { const at = b.index + b[0].length - b[1].length; return { ex: ex.slice(0, at) + SLOT + ex.slice(at + b[1].length), lock: -1 }; }
   return null;
 }
+// 〔事例〕のすぐ後ろ(「で手がけた〇〇の演出を活かし、」など)は弊社の事例の説明になる。空欄のままだとAIが作り話で埋めるので、空欄をなくして決まった言葉にする
+function tidySlot(ex) {
+  const i = ex.indexOf(SLOT); if (i < 0) return ex; const z = i + SLOT.length, m = ex.slice(z).match(/^[^、。]*/)[0];
+  if (/貴社|御社/.test(m)) return ex;   // 事例の後ろに読点が無く、そのまま相手の話につながる文は触らない
+  return ex.slice(0, z) + m.replace(/[〇○◯]{2,}(?:の|な|を使った)(?=演出|ノウハウ|経験|事例|実績|技術|企画|空間|体験)/g, "").replace(/[〇○◯]{2,}/g, "演出") + ex.slice(z + m.length);
+}
+const slotTail = ex => { const i = ex.indexOf(SLOT); return i < 0 ? "" : ex.slice(i + SLOT.length).match(/^[^、。]*[、。]?/)[0]; };
 function layout(ex, cases) {
   const ss = sents(ex), isC = x => x.indexOf(SLOT) >= 0 || usesCase(x, cases), cs = ss.filter(isC);
   if (!cs.length) return { mode: "none", ex };
@@ -79,8 +86,8 @@ function layout(ex, cases) {
     const fix = cs.filter(x => x.indexOf(SLOT) < 0 || cases.length).join("");
     return { mode: fix ? "fixed" : "none", ex: ss.filter(x => !isC(x)).join(""), fix, at: ss.findIndex(isC) };
   }
-  if (ex.indexOf(SLOT) >= 0) return cases.length ? { mode: "token", ex } : { mode: "none", ex: ss.filter(x => x.indexOf(SLOT) < 0).join("") || ex.split(SLOT).join("") };
-  const sl = cases.length ? slotize(ex, cases) : null; if (sl) return { mode: "token", ex: sl.ex, lock: sl.lock };
+  if (ex.indexOf(SLOT) >= 0) return cases.length ? { mode: "token", ex: tidySlot(ex) } : { mode: "none", ex: ss.filter(x => x.indexOf(SLOT) < 0).join("") || ex.split(SLOT).join("") };
+  const sl = cases.length ? slotize(ex, cases) : null; if (sl) return { mode: "token", ex: tidySlot(sl.ex), lock: sl.lock };
   return { mode: cases.length ? "free" : "none", ex };
 }
 // 例文が、具体的な場面(こんな景色があったら…)まで書く形か、用途まで(プロモーションなどでお力に…)の形か
@@ -105,25 +112,25 @@ async function proposal(call, b, cases0, types) {
     "・「拝見し」までは事実だけを書く。資料にある催し名・商品名を表記どおりに使い、飾る言葉や説明(「人気の」「高精度な」など)を足さない。\n" +
     (plainT.length ? (sceneT.length ? "【type " + plainT.join("・") + " のとき】\n" : "") +
     "・例文と同じくらいの、おおまかな書き方にとどめる。「拝見し」のあとは、弊社がお手伝いできそうな用途(展示会ブースの演出、新商品のプロモーション、ポップアップイベント、店舗や館内の空間演出、集客イベントなど)を、貴社に合うものから1〜2つ挙げるだけにする。\n" +
-    "・演出の具体的な案・場面・来場者の体験の描写は書かない(決めつけた提案に見えるため)。「商品」「製品」「サービス」などの呼び方は、貴社に合うものにする。\n" : "") +
+    "・演出の具体的な案・場面・来場者の体験の描写は書かない(決めつけた提案に見えるため)。例文に「〇〇できる施策」のような空欄があれば、「貴社商品のプロモーションや集客イベントといった施策」のように用途で埋める。「商品」「製品」「サービス」などの呼び方は、貴社に合うものにする。\n" : "") +
     (sceneT.length ? (plainT.length ? "【type " + sceneT.join("・") + " のとき】\n" : "") +
     "・例文に「こうなったら面白そう」という場面があれば、その事実にちなんだ場面に作り替える。想像や提案だと分かる書き方(例文と同じ「〜があったら」「ご提案できないかと」など)にし、貴社が実際にしていることのようには書かない。\n" +
     "場面の作り方(必ずこの順に考える):\n" +
-    " 1. look: 貴社の題材を、目に見える物や景色に言い換える。カーボンクレジット・DX・保険・人材・システムのように目に見えないものは、それに関わる場所・物・人の様子にする(農業の脱炭素→一面の田んぼ、物流システム→夜の倉庫で荷物が流れていく様子、保険→ある家族の一日)。\n" +
+    " 1. look: 貴社の題材を、目に見える物や景色に言い換える。カーボンクレジット・DX・保険・人材・システムのように目に見えないものは、それに関わる場所・物・人の様子にする(例: 物流のシステム→夜の倉庫で荷物が流れていく様子)。\n" +
     " 2. case: 弊社の事例から、その景色を見せるのに合う「見せ方」のものを1つ選ぶ。\n" +
     " 3. その見せ方で実際に見せられる場面だけを、来場者の目線で1つ書く。中学生が読んでも、何が見えるのか思い浮かぶ言葉にする。\n" +
-    " 悪い例: 「カーボンクレジットの取り組みを体験できる施策」(何が見えるのか分からない。取り組み・仕組み・サービス・価値は、そのままでは体験できない)\n" +
-    " 良い例: 「一面の田んぼの真ん中に立っているような景色に囲まれて、足もとの稲が育っていく様子を眺められる」\n" +
+    " 悪い例: 「物流の取り組みを体験できる施策」(何が見えるのか分からない。取り組み・仕組み・サービス・価値は、そのままでは体験できない)\n" +
+    " 良い例(物流の会社の場合。この文は写さない): 「夜の倉庫の真ん中に立っているような景色に囲まれて、頭の上を荷物が流れていく」\n" +
     "・機材の名前や寸法(LED、センサー、5面、7mなど)は、例文に無ければ書かない。\n" : "") +
     "・例文に出てくる会社名・催し・商品・場面は見本なので使わない。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
     "・弊社の事例・実績は書かない(あとから決まった文が自動で付く)。ただし例文に " + SLOT + " とあれば、その文字を " + SLOT + " のまま残す。\n" +
     "・例文より偉そうな言い方や、言い切り・自慢・指南に聞こえる言い方にしない。効果を約束しない。相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない。\n" +
     "・noteがあれば、それを最優先で使う。同じような事実なら新しいものを選ぶ。今日は" + today + "。終わった催しを「ご出展される」のようにこれからの予定として書かない。時期が分からなければ「〇〇へのご出展を拝見し」のように時期に触れない。\n" +
     "・fact には、使った事実を資料から一字一句そのまま抜き出す(5〜40字。言い換えない・つなげない)。種類に合う事実が資料に無ければ、ほかの具体的な事実(商品・サービスなど)を使う。それも無ければ、無理に書かず intro と fact を空文字、kind を none にする。\n" +
-    (needCase ? "・case には、選んだ事例の番号を入れる。「：」の後ろは見せ方の説明で、文に写さない。\n" : "・case は -1。\n") +
+    (needCase ? "・case には、選んだ事例の番号を入れる。事例の説明は文に書かない(あとから決まった言葉が入る)。\n" : "・case は -1。\n") +
     (angle ? "弊社が提案したいこと(参考): " + angle + "\n" : "") +
     "種類と例文:\n" + show.map(i => { const t = types[i], l = learned.filter(x => x.k === t.n).slice(0, 2).map(x => (lay[i].mode === "fixed" ? sents(x.x).filter(y => !/手がけ|手掛け|お手伝い|事例|実績/.test(y)).join("") : x.x)).filter(x => x.length >= 10); return "[type " + i + "] " + t.n + (t.w ? "(" + t.w + ")" : "") + "\n  例文: " + lay[i].ex + (l.length ? "\n  利用者が直した文(例文よりこちらの言い回しを優先。〇〇は伏せ字): " + l.join(" / ") : ""); }).join("\n") + "\n" +
-    (needCase ? "cases(弊社の事例。「名前：見せ方」):\n" + cases.map((c, i) => i + ": " + c).join("\n") + "\n" : "") + "資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
+    (needCase ? (sceneT.length ? "cases(弊社の事例。「名前：見せ方」):\n" : "cases(弊社の事例):\n") + cases.map((c, i) => i + ": " + (sceneT.length ? c : caseName(c) + (String(c).match(/[（(][^（()）]*向け[)）]\s*$/) || [""])[0])).join("\n") + "\n" : "") + "資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
   const schema = { type: "OBJECT", properties: { type: { type: "INTEGER" }, fact: { type: "STRING" }, kind: { type: "STRING", enum: ["expo", "event", "sponsor", "product", "none"] }, look: { type: "STRING" }, case: { type: "INTEGER" }, intro: { type: "STRING" } }, required: ["type", "fact", "kind", "look", "case", "intro"] };
   let why = "", keep = null;
   for (let t = 0; t < 3; t++) {
@@ -133,6 +140,10 @@ async function proposal(call, b, cases0, types) {
     let L = lay[o.type], it = null; const max = L ? Math.min(400, Math.max(isScene(L.ex) ? 200 : 130, Math.round(L.ex.length * 1.5))) : 400;
     if (s.length > max) { const k = s.slice(0, max).lastIndexOf("。"); s = k >= max * 0.6 ? s.slice(0, k + 1) : s; }
     if (L && L.lock >= 0) o.case = L.lock;
+    if (L && L.mode === "token" && s.split(SLOT).length === 2) {   // 事例の説明の部分は、AIが何を書いても例文の言葉に戻す
+      const tail = slotTail(L.ex), z = s.indexOf(SLOT) + SLOT.length, got = s.slice(z).match(/^[^、。]*[、。]?/)[0];
+      if (/[、。]$/.test(tail) && !/貴社|御社|[〇○◯]{2}/.test(tail)) s = s.slice(0, z) + tail + s.slice(z + got.length);
+    }
     if (L) it = findFact(o.fact, items);
     why = L ? badProposal(s, o, src, cases, angle, L, max, it) || badTime(s, it, d) : "typeの番号が正しくありません";
     // 口調が例文より偉そうなら、2回まで作り直させる。最後は中身が正しければ使う
@@ -252,6 +263,12 @@ function badProposal(s0, o, src, cases, angle, L, max, it) {
   if (ev.length) return "資料にも事例にも無い催しの名前(" + ev[0] + ")が入っています";
   const q = (s.match(/[「『][^」』]{2,40}[」』]/g) || []).map(x => x.slice(1, -1)).filter(x => ok.indexOf(nfk(x)) < 0); if (q.length) return "資料に無い名前(「" + q[0] + "」)が入っています";
   const seen = s.match(/^[^。]*?拝見/), un = seen ? unknownWord(seen[0], src + nfk(c)) : ""; if (un) return "「拝見し」までの事実の部分に、資料に無い言葉(" + un + ")が入っています";
+  // 事例の「見せ方」の説明や、指示の見本を写していないか
+  const how = cases.map(q => nfk(String(q).split(/[：:]/).slice(1).join(" ").replace(/[（(][^（()）]*[)）]\s*$/, ""))), cp = (() => { for (const h of how) for (let k = 0; k + 12 <= h.length; k++) { const w = h.slice(k, k + 12); if (body.indexOf(w) >= 0 && nfk(ex).indexOf(w) < 0 && src.indexOf(w) < 0) return w; } return ""; })();
+  if (cp) return "弊社の事例の説明(「" + cp + "」)を写さない";
+  if (/夜の倉庫|荷物が流れ/.test(s) && !/倉庫|物流|配送|運送/.test(src)) return "指示の見本を写さない(貴社の題材で書く)";
+  if (!isScene(ex)) { const te = s.match(/(?:体験|体感)(?:を|が|も)?(?:でき|し(?:て|た)|する|いただ)/); if (te && ex.indexOf(te[0]) < 0) return "「" + te[0] + "…」のような体験の説明は書かない。「貴社商品のプロモーションや集客イベントなど」のように用途までにする"; }
+  if (seen && o.kind === "expo" && /出展|ブース|に参加/.test(it.raw) && !/出展|ブース|参加/.test(seen[0])) return "催しの名前だけで終わっています(「〇〇へのご出展を拝見し」のように書く)";
   const vg = s.match(/[^、。]{0,12}(?:取り組み|取組|活動|事業|サービス|技術|仕組み|システム|理念|価値|魅力|世界観|ソリューション|クレジット|課題|大切さ|重要性)(?:の[^、。]{1,8})?[をがに](?:[^、。]{0,6})(?:体験|体感|実感|触れ|味わ)/); if (!isScene(ex)) { const sc = s.match(/景色|囲まれ|眺め|目の前|足もと|のぞき込|包まれ|降って|浮かび上が|映像|があったら|立って/); if (sc && ex.indexOf(sc[0]) < 0) return "具体的すぎます(「" + sc[0] + "」)。演出の場面は書かず、例文と同じように用途(プロモーション、ブースの演出など)までにする"; }
   if (vg && ex.indexOf(vg[0].slice(-8)) < 0) return "「" + vg[0] + "」では、来場者の目に何が見えるのか分かりません(" + (isScene(ex) ? "目に見える物や景色に言い換える" : "「〜のプロモーション」「〜のブースの演出」のような用途に言い換える") + ")";
   const mc = (s.match(/LED|ＬＥＤ|センサー|筐体|プロジェクションマッピング|プロジェクター|[2-9２-９]面(?!積)/g) || []).filter(x => ex.indexOf(x) < 0 && src.indexOf(nfk(x)) < 0); if (mc.length) return "機材の説明(" + mc[0] + ")は書かない(何が見えるかだけを書く)";

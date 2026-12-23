@@ -50,6 +50,15 @@
 <header><h1>フォーム自動入力ツール</h1><span>入力まで自動・送信は自分で確認して押します</span></header>
 <main>
 
+<section class="card" id="newsCard" hidden style="border-color:#f59e0b;background:#fffbeb">
+  <div id="newsTypes" hidden><b>📝 一文の例文が新しくなりました</b>
+    <p class="hint" style="margin:4px 0 6px">いまは、前に保存した例文のまま動いています。新しい例文は「貴社商品のプロモーションや展示会ブースの演出などでお力になれれば」のような、おおまかな書き方です。同じ名前の種類だけ入れ替え、ご自分で足した種類は残します。</p>
+    <div class="row"><button type="button" class="primary" id="newsTypesDo">新しい例文に入れ替える</button><button type="button" class="sm" id="newsTypesNo">いまの例文のまま使う</button></div></div>
+  <div id="newsBm" hidden style="margin-top:8px"><b>🔄 ブックマークを作り直してください</b>
+    <p class="hint" style="margin:4px 0 0">ツールか設定が変わったため、いまのブックマークは<b>古い動きのまま</b>です。前の「📝 フォーム入力」を消してから、下のボタンをブックマークバーへドラッグしてください。</p>
+    <div class="row" style="margin-top:6px"><a class="bm" id="bmLink2" href="#" draggable="true">📝 フォーム入力</a><button type="button" class="sm" id="newsBmDone">作り直した</button></div></div>
+</section>
+
 <details class="card" id="setCard" open>
   <summary><span class="step">1</span>自分の情報とメッセージを設定(初回のみ)</summary>
   <p class="hint" style="margin-top:10px">設定はこのブラウザ内にだけ保存されます(サーバーには送られません)。</p>

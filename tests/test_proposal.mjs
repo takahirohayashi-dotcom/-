@@ -100,9 +100,10 @@ x = await run([good], { examples: [{ x: "〇〇を拝見し、こんな場面が
   const g = Object.assign({}, base, { intro: H + "演出を活かし、来場された方が一面の田んぼの真ん中に立っているような景色に囲まれて、稲が育っていく様子を眺められるブースをご提案できないかと思い連絡しました。" });
   const w = Object.assign({}, base, { intro: H + "没入型ブースの演出を活かし、来場者が農業由来のカーボンクレジットの取り組みを体験できる施策をご提案できないかと思い連絡しました。" });
   x = await run([w, g], Object.assign({ types: T }, F)); ok(x.r.intro.includes("一面の田んぼ") && /何が見えるのか分かりません/.test(x.prompts[1]), "「カーボンクレジットの取り組みを体験できる」は書き直させる");
-  x = await run([w, w, w], Object.assign({}, F, { types: my("貴社の〇〇を拝見させていただき、弊社が〇〇で手がけた〇〇の演出を活かし、〇〇できる施策をご提案できないかと思い連絡しました。") })); ok(x.r.intro === "" && /用途に言い換える/.test(x.prompts[1]), "「〇〇できる施策」の穴あき例文でも、「取り組みを体験できる」は使わない");
+  x = await run([w, w, w], Object.assign({}, F, { types: my("貴社の〇〇を拝見させていただき、弊社が〇〇で手がけた〇〇の演出を活かし、〇〇できる施策をご提案できないかと思い連絡しました。") })); ok(x.r.intro === "" && /用途/.test((x.prompts[1] || "").split("作り直してください").pop()), "「〇〇できる施策」の穴あき例文でも、「取り組みを体験できる」は使わない");
   x = await run([w, w, w], Object.assign({ types: T }, F)); ok(x.r.intro === "" && x.r.rejected, "直らなければ使わない");
-  x = await run([Object.assign({}, g, { intro: g.intro.replace("演出を活かし", "5面LEDの演出を活かし") }), g], Object.assign({ types: T }, F)); ok(/機材の説明\(LED|機材の説明\(5面/.test(x.prompts[1] || "") || /無い数字/.test(x.prompts[1] || ""), "例文に無い機材の説明は書き直させる");
+  x = await run([Object.assign({}, g, { intro: g.intro.replace("演出を活かし", "5面LEDで視界を包む演出を活かし") })], Object.assign({ types: T }, F)); ok(x.r.intro.includes("セガ/アトラス様ブースで手がけた演出を活かし") && !/5面/.test(x.r.intro), "事例の説明をAIが書き足しても、例文の決まった言葉に戻す");
+  x = await run([Object.assign({}, g, { intro: g.intro.replace("稲が育って", "5面LEDで稲が育って") }), g], Object.assign({ types: T }, F)); ok(/機材の説明|無い数字/.test(x.prompts[1] || ""), "ほかの部分の機材の説明は書き直させる");
   x = await run([g], Object.assign({ types: T }, F)); console.log("    " + x.r.seg.map(q => "[" + q[0] + "]" + q[1]).join(" "));
   ok(x.r.seg.some(q => q[0] === "c" && q[1].includes("弊社が東京ゲームショウ2026のセガ/アトラス様ブース")) && x.r.seg[0][0] === "f", "「弊社が〇〇で」と書いた例文でも、事例は登録名の差し込み(青)になる");
   ok(x.checks[0].includes("その景色の中に立っているように見せる") && x.prompts[0].includes("目に見える物や景色に言い換える"), "事例の見せ方と合っているかも見直す");
@@ -125,5 +126,19 @@ x = await run([good], { examples: [{ x: "〇〇を拝見し、こんな場面が
   for (const [i, t2] of [[1, "貴社の「エコプロ EARTH」へのご出展を拝見し、サービスのプロモーションやポップアップイベントなどで"], [2, "貴社の「エコプロ EARTH」へのご出展を拝見し、会場の空間演出や集客イベントなどで"], [4, "貴社の「エコプロ EARTH」へのご出展を拝見し、貴社サービスのプロモーションや集客イベントなどで"]]) { x = await run([Object.assign({}, g, { type: i, intro: t2 + e })], Object.assign({}, F, { type: i })); ok(x.prompts.length === 1 && x.r.intro.startsWith(t2), "共通の種類「" + shared[i].n + "」"); }
   await t("用途までの形でも、資料に無い飾り", Object.assign({}, g, { intro: g.intro.replace("貴社の", "業界最大手の貴社の") }), /資料に無い言葉/, Object.assign({}, F, { type: 0 }));
   x = await run([g], Object.assign({}, F, { type: -1, types: shared.concat(types.slice(0, 1)) })); ok(/【type 0・1・2・3・4 のとき】/.test(x.prompts[0]) && /【type 5 のとき】/.test(x.prompts[0]), "おまかせで両方の形が混ざっていても、種類ごとに指示を分ける");
+}
+// ---- 実際に「どんな体験やねん」と言われた文(指示の見本と、事例の説明を写していた)
+{
+  const F = { company: "株式会社フェイガー", title: "株式会社フェイガー", text: "農業由来のカーボンクレジットの生成・販売", facts: ["「エコプロ EARTH」に出展します"], type: 0, types: my("貴社の〇〇を拝見させていただき、弊社が〇〇で手がけた〇〇の演出を活かし、〇〇できる施策をご提案できないかと思い連絡しました。") };
+  const o = { type: 0, fact: "「エコプロ EARTH」に出展", kind: "expo", look: "", case: 6 }, S = "弊社が〔事例〕で手がけた";
+  const ng = Object.assign({}, o, { intro: "貴社のエコプロ EARTHを拝見させていただき、" + S + "一面の田んぼの真ん中に立っているような景色を活かし、来場者が自分で選びながら進み、選ぶたびに目の前の場面が変わる体験をできる施策をご提案できないかと思い連絡しました。" });
+  const g = Object.assign({}, o, { intro: "貴社の「エコプロ EARTH」へのご出展を拝見させていただき、" + S + "演出を活かし、貴社サービスのプロモーションや集客イベントといった施策をご提案できないかと思い連絡しました。" });
+  x = await run([ng, ng, ng], F); ok(x.r.intro === "" && x.prompts.length === 3, "その文は使わない → " + x.r.rejected);
+  x = await run([ng, g], F); ok(x.r.intro === g.intro.replace("〔事例〕", "体験型展示「思考実験展」"), "書き直し後: " + x.r.intro);
+  ok(!x.prompts[0].includes("田んぼ") && !x.prompts[0].includes("自分で選びながら"), "写される元(見本の田んぼ・事例の説明)を、AIに渡していない");
+  ok(x.prompts[0].includes("で手がけた演出を活かし") && !x.prompts[0].includes("手がけた〇〇"), "事例の後ろの空欄は、決まった言葉にしてから渡す");
+  x = await run([Object.assign({}, g, { intro: g.intro.replace("手がけた演出を", "手がけた田んぼの景色を") })], F); ok(x.r.intro.includes("で手がけた演出を活かし") && !/田んぼ/.test(x.r.intro), "「思考実験展で手がけた田んぼ」のような作り話は、プログラムが消す");
+  x = await run([Object.assign({}, g, { intro: g.intro.replace("「エコプロ EARTH」へのご出展", "エコプロ EARTH") }), g], F); ok(/催しの名前だけ/.test(x.prompts[1] || ""), "「エコプロ EARTHを拝見」ではなく「へのご出展を拝見」にさせる");
+  x = await run([Object.assign({}, g, { intro: g.intro.replace("貴社サービスの", "夜の倉庫で貴社サービスの") }), g], F); ok(x.prompts.length === 2, "指示の見本を写したら書き直させる");
 }
 process.exit(bad ? 1 : 0);

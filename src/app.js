@@ -138,10 +138,27 @@ function buildBookmarklet() {
 }
 function refreshBookmarklet() {
   if (!BM_MIN) return;
-  const href = buildBookmarklet(); $("bmLink").setAttribute("href", href);
+  const href = buildBookmarklet(); $("bmLink").setAttribute("href", href); $("bmLink2").setAttribute("href", href); newsRender();
   say("bmMsg", `いまの版: ${BM_VER}(フォームで押したときの通知の最後に出る版と同じなら最新です)`, "");
 }
 
+// ---- お知らせ: 例文が新しくなった/ブックマークが古い
+const typesHash = () => typeKey(JSON.stringify(window.__TYPES || []));
+function newsRender() {
+  const ai = SETTINGS.ai || {}, own = Array.isArray(ai.types) && ai.types.length, team = (window.__TYPES || []).map(cleanType);
+  // 共通と同じ名前の種類が、共通と違う例文のまま保存されているとき(「いまのまま」を選んだ版は、もう出さない)
+  const stale = own && LS.get("ff_typeseen", "") !== typesHash() && team.some(t => ai.types.some(q => cleanType(q).n === t.n && cleanType(q).x !== t.x));
+  const saved = !!(SETTINGS.sender && SETTINGS.sender.email), bm = !EXT && saved && LS.get("ff_bmver", "") !== BM_VER;   // 拡張を使っている人には出さない
+  $("newsTypes").hidden = !stale; $("newsBm").hidden = !bm || stale; $("newsCard").hidden = !(stale || bm);   // 先に例文、そのあとブックマーク
+}
+function newsInit() {
+  $("newsTypesDo").onclick = () => {
+    const team = (window.__TYPES || []).map(cleanType), mine = (SETTINGS.ai.types || []).map(cleanType), out = team.concat(mine.filter(q => !team.some(t => t.n === q.n))).slice(0, 10);
+    typesRender(out); saveSettings(); say("aiMsg", "新しい例文に入れ替えました", "good"); newsRender();
+  };
+  $("newsTypesNo").onclick = () => { LS.set("ff_typeseen", typesHash()); newsRender(); };
+  $("newsBmDone").onclick = () => { LS.set("ff_bmver", BM_VER); newsRender(); };
+}
 // ================================================================ リスト
 function saveResults() { LS.set("ff_results", RESULTS); }
 function rebuildResMap() { RESMAP = new Map(); RESULTS.forEach(r => RESMAP.set(r.company + "|" + r.url, r.status)); }
@@ -403,7 +420,7 @@ function extCmd(cmd) {
 function extInit() {
   const v = document.documentElement.getAttribute("data-ff-ext") || "";
   if (!/^[\w .:()-]{1,60}$/.test(v)) return;
-  EXT = v;
+  EXT = v; newsRender();
   $("extHint").hidden = true;
   const mine = window.__ENGINE_VER || "", theirs = (v.match(/E-(\w+)/) || [])[1] || "";
   $("extNote").hidden = false;
@@ -504,7 +521,7 @@ async function init() {
     catch (_) { t.select(); say("aiMsg", "自動コピーできませんでした。下の欄を全選択してコピーし、新しいブックマークのURL欄に貼り付けてください", ""); }
   };
   // ドラッグ時に、ツールのページのURLではなく、ブックマーク用のURLそのものを渡す
-  ["bmLink", "aiTestLink"].forEach(id => $(id).addEventListener("dragstart", ev => {
+  ["bmLink", "bmLink2", "aiTestLink"].forEach(id => $(id).addEventListener("dragstart", ev => {
     const href = $(id).getAttribute("href"); if (!href || href === "#" || !ev.dataTransfer) return;
     try { ev.dataTransfer.setData("text/uri-list", href); ev.dataTransfer.setData("text/plain", href); ev.dataTransfer.setData("text/x-moz-url", href + "\n" + $(id).textContent.trim()); } catch (_) { /* noop */ }
   }));
@@ -536,16 +553,18 @@ async function init() {
   $("wipeBtn").onclick = () => {
     const b = $("wipeBtn");
     if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "本当に消す(もう一度押す)"; setTimeout(() => { delete b.dataset.armed; b.textContent = "このブラウザに保存したデータをすべて消す(設定・キー・リスト・結果)"; }, 5000); return; }
-    try { ["ff_settings", "ff_leads", "ff_results", "ff_known"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
+    try { ["ff_settings", "ff_leads", "ff_results", "ff_known", "ff_typeseen", "ff_bmver"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
     if (EXT) extPost({ k: "wipe" });   // Chrome拡張が覚えたことも消す
     setTimeout(() => location.reload(), EXT ? 300 : 0);
   };
   $("saveBtn").onclick = () => saveSettings(); $("previewBtn").onclick = preview;
+  newsInit(); $("bmLink2").onclick = e => { e.preventDefault(); say("bmMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };
+  $("bmLink").addEventListener("dragend", () => { LS.set("ff_bmver", BM_VER); newsRender(); });
   $("bmLink").onclick = e => { e.preventDefault(); say("bmMsg", "クリックではなく、ブックマークバーへドラッグしてください", "err"); };
   $("bmCopy").onclick = async () => {
     // ブックマークのURLには自社情報(とキー)が入るので、画面には出さずにコピーする。自動コピーできないときだけ表示し、1分で消す
     const href = $("bmLink").getAttribute("href"), t = $("bmText");
-    try { await navigator.clipboard.writeText(href); t.value = ""; t.hidden = true; say("bmMsg", "コピーしました。ブックマークのURL欄に貼り付けてください(このURLには自社情報とキーが入っています。ほかの場所には貼らないでください)", "good"); }
+    try { await navigator.clipboard.writeText(href); LS.set("ff_bmver", BM_VER); newsRender(); t.value = ""; t.hidden = true; say("bmMsg", "コピーしました。ブックマークのURL欄に貼り付けてください(このURLには自社情報とキーが入っています。ほかの場所には貼らないでください)", "good"); }
     catch (_) {
       t.value = href; t.hidden = false; t.select();
       say("bmMsg", "自動コピーできませんでした。下の欄を全選択してコピー(Ctrl/⌘+C)し、ブックマークのURL欄に貼り付けてください(1分で消えます。画面共有中は注意してください)", "");
