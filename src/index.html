@@ -78,10 +78,10 @@
     <p class="hint" style="margin:2px 0 0">Web検索は Gemini の検索機能を使います(無料のキーで1日500回まで。送るのは相手の会社名とサイトのアドレスだけ)。検索で見つけた内容は通知に出典を出すので、必ず確認してください。請求先を登録したキーでは、上限を超えると料金がかかることがあります。</p>
     <p class="hint" id="aiIntroHint" style="margin:4px 0 0"></p>
     <h4 style="margin:14px 0 2px">営業対象の種類と、一文の例文</h4>
-    <p class="hint" style="margin:0 0 4px">種類ごとに例文を1つ登録すると、AIがその<b>書き方のまま</b>、相手の会社に当てはめて <code>{ai_intro}</code> を作ります。どの種類を使うかは④で選べます(おまかせも可)。</p>
+    <p class="hint" style="margin:0 0 4px">種類ごとに例文を1つ登録すると、AIがその<b>書き方のまま</b>、相手の会社に当てはめて <code>{ai_intro}</code> を作ります。例文に <code>〔事例〕</code> と書いた所には、下の「自社の事例」の<b>名前だけ</b>が入ります(事例の文はAIに書かせません)。どの種類を使うかは④で選べます(おまかせも可)。</p>
     <div id="aiTypes"></div>
     <div class="row"><button type="button" class="sm" id="aiTypeAdd">+ 種類を追加</button><button type="button" class="sm" id="aiTypesReset">会社共通の種類と例文に戻す</button></div>
-    <label><span class="block">自社の事例(1行に1つ「事例の名前：内容」。例文が事例に触れているときだけ、AIがこの中から相手に近いものを1つ選びます。<b>社外に出してよい内容だけ</b>書いてください) <button type="button" class="sm" id="aiCasesReset">会社共通の事例に戻す</button></span><textarea id="aiCases" style="min-height:150px;font-size:12.5px"></textarea></label>
+    <label><span class="block">自社の事例(1行に1つ「本文に入れる名前：AIが選ぶための目安」。本文に入るのは「：」より前の<b>名前だけ</b>で、AIは相手に近いものを1つ選びます。目安は本文には出ませんが、Google(Gemini)には送られます) <button type="button" class="sm" id="aiCasesReset">会社共通の事例に戻す</button></span><textarea id="aiCases" style="min-height:150px;font-size:12.5px"></textarea></label>
     <p class="hint" style="margin:2px 0 0">💡 リストに「<b>きっかけ</b>」という列を作り、「〇〇展2026に出展」「渋谷でポップアップ開催」のように書いておくと、AIがそれを最優先で使います(相手のページにも渡るので、公開情報だけを書いてください)。</p>
     <label>提案の方向性<input id="aiAngle" placeholder="例: 展示会ブース・ポップアップ・新商品PRなどを、貴社に合わせて企画から提案"></label>
     <label>調べても使える取り組みが見つからなかったときの一文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>

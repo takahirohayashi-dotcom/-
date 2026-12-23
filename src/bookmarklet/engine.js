@@ -17,7 +17,13 @@ function readLead() {
     var lead = JSON.parse(json); lead.__raw = m[1];
     // 引き継いだ書き出し文は、埋め込みフォームへの移動のときだけ・URLや記号を含まないものだけ使う
     if (lead.i && (!lead.e || typeof lead.i !== "string" || lead.i.length > 420 || /https?:|www\.|@|[<>{}]/.test(lead.i))) { delete lead.i; delete lead.f; delete lead.k; }
+    if (lead.v) { try { var vu = new URL(String(lead.v)); lead.v = /^https?:$/.test(vu.protocol) ? vu.href.slice(0, 300) : ""; } catch (e) { lead.v = ""; } }
     if (lead.n) lead.n = String(lead.n).replace(/https?:\S*|[<>{}]/g, "").slice(0, 100);
+    if (lead.i && /^(?:[fgc]\d{1,3}){1,12}$/.test(String(lead.g || ""))) {   // 色分けの長さと出典。合計が文の長さと合うときだけ使う
+      var gp = 0, gs = String(lead.g).match(/[fgc]\d+/g).map(function (q) { var n = +q.slice(1), t = lead.i.slice(gp, gp + n); gp += n; return [q[0], t]; }), cl = function (v, n) { return String(v || "").replace(/[<>{}]|https?:/g, "").slice(0, n); }, lu = "";
+      try { var pu = new URL(String(lead.l || "")); if (/^https?:$/.test(pu.protocol)) lu = pu.href.slice(0, 300); } catch (e) { lu = ""; }
+      if (gp === lead.i.length) lead.ev = { seg: gs, fact: cl(lead.f, 60), line: cl(lead.y, 120), url: lu, from: cl(lead.m, 60) || "相手のサイト", checked: String(lead.x) === "1" };
+    }
     if (lead.s) lead.s = String(lead.s).replace(/[<>{}]|https?:/g, "").slice(0, 100);
     if (lead.f) lead.f = String(lead.f).slice(0, 40);
     if (lead.w) lead.w = String(lead.w).replace(/[<>{}]|https?:/g, "").slice(0, 40);
@@ -27,6 +33,20 @@ function readLead() {
   } catch (e) { return null; }
 }
 
+// 一文の根拠(どこが事実で、どこがAIの想像か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
+var evid = null;
+var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIの想像・感想"], c: ["#dbeafe", "登録した事例"] };
+function evBlock() {
+  var b = D.createElement("div"); b.style.cssText = "margin:8px 0 2px;padding:8px 10px;background:#fff;border:1px solid #d0d5dd;border-radius:8px;font-size:12.5px;line-height:1.75";
+  function row(t, css) { var e = D.createElement("div"); e.textContent = t; if (css) e.style.cssText = css; b.appendChild(e); return e; }
+  row("入れた一文の根拠", "font-weight:600");
+  var p = row(""); evid.seg.forEach(function (x) { var s = D.createElement("span"); s.textContent = x[1]; s.style.cssText = "background:" + (SEG[x[0]] || SEG.g)[0] + ";border-radius:3px;padding:1px 2px"; p.appendChild(s); });
+  var lg = row("", "margin-top:4px;font-size:11.5px"); ["f", "g", "c"].forEach(function (k) { if (!evid.seg.some(function (x) { return x[0] === k; })) return; var s = D.createElement("span"); s.textContent = SEG[k][1]; s.style.cssText = "background:" + SEG[k][0] + ";border-radius:3px;padding:1px 5px;margin-right:5px"; lg.appendChild(s); });
+  if (evid.line || evid.fact) row("元の文章: 「" + (evid.line || evid.fact) + "」", "margin-top:4px");
+  var src = row("出典: "); if (/^https?:\/\//i.test(evid.url || "")) { var a = D.createElement("a"); a.href = evid.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = evid.from + "を開く"; a.style.cssText = "color:#2f5bea;text-decoration:underline"; src.appendChild(a); } else src.appendChild(D.createTextNode(evid.from));
+  if (!evid.checked) row("⚠ AIの見直しができていません。事実の部分を必ず確認してください", "color:#b45309");
+  return b;
+}
 function toast(lines, kind) {
   dropCleanFrame();
   var old = D.getElementById(TOAST_ID); if (old) old.remove();
@@ -34,7 +54,7 @@ function toast(lines, kind) {
   box.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;" +
     "font:13px/1.6 -apple-system,'Hiragino Sans','Yu Gothic',sans-serif;color:#1d2330;box-shadow:0 6px 24px rgba(0,0,0,.25);" +
     "background:" + (kind === "err" ? "#fff1f0" : kind === "warn" ? "#fff7ed" : "#ecfdf3") + ";border:1px solid " + (kind === "err" ? "#f5b5ad" : kind === "warn" ? "#fed7aa" : "#b7e4c7");
-  if (EXT) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12) });
+  if (EXT) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12), ev: evid });
   if (CFG.v) lines = lines.concat([(EXT ? "(拡張 版 " : "(ブックマーク版 ") + CFG.v + ")"]);
   lines.forEach(function (l, i) {
     var p = D.createElement("div");
@@ -42,6 +62,7 @@ function toast(lines, kind) {
     else { p.textContent = l; if (i === 0) p.style.fontWeight = "600"; }
     box.appendChild(p);
   });
+  if (evid) { box.appendChild(evBlock()); box.style.maxWidth = "400px"; box.style.maxHeight = "92vh"; box.style.overflow = "auto"; }
   var x = D.createElement("div"); x.textContent = "× 閉じる"; x.style.cssText = "margin-top:6px;color:#667085;cursor:pointer;font-size:12px;text-align:right";
   x.onclick = function () { box.remove(); }; box.appendChild(x);
   D.body.appendChild(box);
@@ -243,8 +264,8 @@ function hopHash(extra) {   // 今の行き先情報(相手の会社名など)�
 }
 function leadHash(c, hi) {   // 埋め込みフォームのページへ、相手の会社名・調べた書き出し文などを引き継ぐ(e=1: 埋め込みから移ってきた印)
   var o = { c: c || "", u: location.href, e: 1, r: (lead && lead.r) || {} };
-  if (hi && hi.intro) { o.i = hi.intro; o.k = hi.kind; o.f = hi.fact; o.p = hi.pages; if (hi.cs) o.s = hi.cs; if (hi.tn) o.t = typeKey(hi.tn); if (hi.web) o.w = String(hi.web).slice(0, 40); } else if (lead && lead.i) { o.i = lead.i; o.k = lead.k; o.f = lead.f; o.p = lead.p; o.w = lead.w; o.s = lead.s; }
-  if (lead && lead.n) o.n = lead.n; if (lead && lead.t && !o.t) o.t = lead.t;
+  if (hi && hi.intro) { o.i = hi.intro; o.k = hi.kind; o.f = hi.fact; o.p = hi.pages; if (hi.cs) o.s = hi.cs; if (hi.tn) o.t = typeKey(hi.tn); if (hi.web) o.w = String(hi.web).slice(0, 40); if (hi.ev) { o.g = hi.ev.seg.map(function (x) { return x[0] + x[1].length; }).join(""); o.l = hi.ev.url.slice(0, 300); o.m = hi.ev.from.slice(0, 60); o.x = hi.ev.checked ? 1 : 0; o.y = hi.ev.line.slice(0, 120); } } else if (lead && lead.i) { o.i = lead.i; o.k = lead.k; o.f = lead.f; o.p = lead.p; o.w = lead.w; o.s = lead.s; ["g", "l", "m", "x", "y"].forEach(function (k) { if (lead[k] != null) o[k] = lead[k]; }); }
+  if (lead && lead.n) { o.n = lead.n; if (lead.v) o.v = lead.v; } if (lead && lead.t && !o.t) o.t = lead.t;
   var b64 = btoa(unescape(encodeURIComponent(JSON.stringify(o))));
   return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -592,7 +613,7 @@ function aiWebSearch(company) {
 function aiCall(path, body) {
   if (!AI) return Promise.resolve(null);
   if (AI.key) { var f = AICORE[path.replace("/", "")]; return f ? f(path === "/intro" ? geminiWrite : geminiDirect, body).catch(function () { return null; }) : Promise.resolve(null); }
-  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, path === "/intro" ? 45000 : 8000);
+  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, path === "/intro" ? 75000 : 8000);
   return safeFetch(String(AI.url).replace(/\/+$/, "") + path, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-token": AI.token }, body: JSON.stringify(body) })
     .then(function (r) { clearTimeout(tm); if (r.status === 401) { aiFail = "AIの合言葉(トークン)が違います"; return null; } if (r.status === 429) { aiFail = "AIの1日の上限に達しました"; return null; } if (!r.ok) { aiFail = "AIが応答しませんでした"; return null; } aiOk = true; return r.json(); })
     .catch(function () { clearTimeout(tm); aiFail = "AIに接続できませんでした(このサイトの設定で通信が止められている可能性があります)"; return null; });
@@ -682,36 +703,46 @@ async function companyFacts(onProgress) {
   }
   await round(7, true);    // 1回目: ニュース一覧・CSR・協賛ページなど(この中の「協賛」などの記事リンクも拾う)
   await round(6, true);    // 2回目: 協賛・スポンサーの記事そのもの
-  var ex = [], sp = [], ac = [], dup = {};
+  var ex = [], sp = [], ac = [], dup = {}, urlOf = {};
   docs.forEach(function (d) {
     docText(d).split(/\n|。/).forEach(function (line) {
-      var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1;
+      var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1; urlOf[l] = d.__url || here;
       if (AI && AI.types && EXPO_RE.test(l)) ex.push(l); else if (SPONSOR_RE.test(l)) sp.push(l); else if (ACT_RE.test(l)) ac.push(l);
     });
   });
   var dg = pageDigest(home || D);
   if (ex.length || (AI && AI.types)) {   // 出展・イベント(18件まで)→ 協賛 → そのほか の順。商品の説明は text(トップページの見出し)から
-    return { title: dg.title, text: dg.text, facts: (SPONSOR_TYPE ? sp.slice(0, 18).concat(ex.slice(0, 6), ac) : ex.slice(0, 16).concat(sp.slice(0, 8), ac)).slice(0, 30), pages: pages + 1, sponsorHits: sp.length };
+    return { title: dg.title, text: dg.text, facts: (SPONSOR_TYPE ? sp.slice(0, 18).concat(ex.slice(0, 6), ac) : ex.slice(0, 16).concat(sp.slice(0, 8), ac)).slice(0, 30), urlOf: urlOf, home: (home || D).__url || (home && home !== D ? location.origin + "/" : here), pages: pages + 1, sponsorHits: sp.length };
   }
   return { title: dg.title, text: dg.text, facts: sp.slice(0, 20).concat(ac.slice(0, 30 - Math.min(sp.length, 20))), pages: pages + 1, sponsorHits: sp.length };
 }
 // 相手に合わせた書き出し文を作る(相手のサイトを調べる → AIが1文にする)
+// AIが使った事実の出典(お知らせのページ・トップページ・リストの「きっかけ」・Web検索)
+function evidence(r, facts, cf, web) {
+  if (!r.seg) return null;
+  var from = "相手のサイト", url = "", line = r.line || r.fact || "";
+  if (r.at === "note") { from = "営業リストの「きっかけ」"; url = lead && lead.v || ""; if (url) from += "の根拠ページ"; }
+  else if (r.at === "page") { url = cf.home || ""; from = "相手のサイトのトップページ"; }
+  else if (web) { from = "Web検索(" + web + ")"; url = /^[\w-]+(\.[\w-]+)+$/.test(web) ? "https://" + web : ""; }
+  else url = (cf.urlOf || {})[facts[r.at]] || cf.home || "";
+  return { seg: r.seg, fact: r.fact || "", line: line, url: url, from: from, checked: !!r.checked };
+}
 function tag(r) { return r.typeName ? "種類: " + r.typeName + (r.case ? "/使った事例: " + r.case : "") : ""; }
 async function researchIntro(company) {
   toast(["相手の会社の取り組み(出展・イベント・協賛など)を調べています…"], "ok");
   var cf = await companyFacts(function (n) { toast(["相手の会社の取り組み(出展・イベント・協賛など)を調べています…(" + n + "ページ目まで)"], "ok"); });
   var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: AI.cases || [], types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
-  if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", cs: tag(ir), tn: ir.typeName || "", ok: true, pages: cf.pages };
+  if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", cs: tag(ir), ev: evidence(ir, cf.facts, cf, ""), tn: ir.typeName || "", ok: true, pages: cf.pages };
   // 相手のサイトで見つからなかったら、「株式会社〇〇 協賛」のようにWeb検索で探す
   if (AI.web !== false && company) {
     toast(["相手のサイトで見つからなかったので、Web検索で出展・イベント・協賛などを探しています…"], "ok");
     var ws = await aiWebSearch(company);
     if (ws && ws.fact) {
       var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: AI.cases || [], types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
-      if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, cs: tag(ir2), tn: ir2.typeName || "", ok: true, pages: cf.pages, web: ws.source || "Web検索" };
+      if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, cs: tag(ir2), ev: evidence(ir2, [ws.fact], cf, ws.source || "出典不明"), tn: ir2.typeName || "", ok: true, pages: cf.pages, web: ws.source || "Web検索" };
     }
   }
-  return { intro: "", kind: "none", fact: "", ok: !!ir, pages: cf.pages, webTried: AI.web !== false && !!company };
+  return { intro: "", kind: "none", fact: "", rej: ir && ir.rejected || "", ok: !!ir, pages: cf.pages, webTried: AI.web !== false && !!company };
 }
 function homeDigest() {   // 相手サイトのトップページ(同じサイト内なので取得できる)から、会社の説明を読む
   var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 5000);
@@ -807,7 +838,8 @@ if (AI && (AI.classify || AI.judge || (AI.intro && usesIntro))) toast(["AIに確
 // 書き出し文は、フォームを先に入力してから調べる(調べるのに時間がかかっても、入力を待たせない)
 if (lead && lead.i) { introFact = lead.f || ""; if (TYPE_IX >= 0) introType = AI.types[TYPE_IX].n; }
 var introText = lead && lead.i ? lead.i : "", introPending = !!(AI && AI.intro && usesIntro && !(lead && lead.i));
-if (lead && lead.i && lead.s && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(相手の事実:「" + (lead.f || "") + "」" + (lead.w ? "・出典: " + lead.w : "") + "/" + lead.s + ")。内容を確認してください");
+if (lead && lead.i && lead.ev && AI && AI.intro && usesIntro) evid = lead.ev;
+if (lead && lead.i && lead.s && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(" + lead.s + ")。" + (lead.ev ? "下の色分けで確認してください" : "内容を確認してください"));
 else if (lead && lead.i && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + lead.w + "/もとにした事実:「" + (lead.f || "") + "」)。内容が正しいか必ず確認してください" : "AIが相手の" + (lead.k === "sponsor" ? "協賛・スポンサー活動" : lead.k === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(元のサイトで調べた内容・" + (lead.p || 0) + "ページを確認/もとにした事実:「" + (lead.f || "") + "」)"));
 if (companyNote) aiNotes.push(companyNote);
 function makeValues(intro) {
@@ -898,10 +930,11 @@ if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空
 // ③ 書き出し文を調べて、本文(と件名)に入れ直す。人がすでに本文を書き換えていたら上書きしない
 if (introPending) {
   var rI = await researchIntro(company);
-  if (rI.intro && rI.cs) { introText = rI.intro; aiNotes.push((rI.web ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(相手の事実:「" + rI.fact + "」" + (rI.web ? "・出典: " + rI.web : "") + "/" + rI.cs + ")。" + (rI.web ? "内容が正しいか必ず確認してください" : (/使った事例/.test(rI.cs) ? "書かれた案が実現できる範囲か、確認してください" : "内容を確認してください"))); }
+  if (rI.intro && rI.ev) evid = rI.ev;
+  if (rI.intro && rI.cs) { introText = rI.intro; aiNotes.push((rI.web ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(" + rI.cs + ")。" + (rI.web ? "内容が正しいか必ず確認してください" : "下の色分けで確認してください")); }
   else if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
   else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
-  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + (AI.types ? "で、一文に使える出展・イベント・商品が見つかりませんでした" : "で、書き出し文に使える具体的な取り組みが見つかりませんでした") + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + (AI.types ? "で、一文に使える出展・イベント・商品が見つかりませんでした" : "で、書き出し文に使える具体的な取り組みが見つかりませんでした") + (rI.rej ? "(AIの案は「" + rI.rej + "」のため使いませんでした)" : "") + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
   if (rI.intro) { introFact = rI.fact || ""; introType = rI.tn || ""; } else if (TYPE_IX >= 0) introType = AI.types[TYPE_IX].n;
   if (introText) {
     var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, PCFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;

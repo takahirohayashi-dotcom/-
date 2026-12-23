@@ -397,44 +397,124 @@ const caseName = c => String(c || "").split(/[：:]/)[0];
 const caseKey = c => caseName(c).normalize("NFKC").replace(/イベント|ポップアップ|フォトブース|ブース|映像空間|コラボ(?:レーション)?|自社企画|共同企画|\d+周年|展示会|プロモーション/g, "|");
 // 例文が自社の事例に触れているか(触れていない例文なら、事例は書かせない)
 const usesCase = (ex, cases) => /お手伝い|手がけ|手掛け|事例|実績|弊社で企画/.test(ex) || cases.some(c => cut4(nfk(caseKey(c)), nfk(ex)));
-async function proposal(call, b, cases, types) {
-  const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 30).map(x => clip(x, 160)).filter(Boolean);
+// 例文を「AIが書く部分」と「自社の事例の文」に分ける。事例の文はAIに書かせず、登録した事例の名前を 〔事例〕 に差し込むだけにする(事例の説明や成果を作り話しないように)
+//   none: 事例に触れない / fixed: 事例だけの文がある(プログラムが付ける) / token: 1文の中に〔事例〕がある(AIは〔事例〕のまま書き、あとで差し込む) / free: 事例の名前を例文に直接書いた古い形
+const SLOT = "〔事例〕", sents = x => String(x || "").match(/[^。！？!?]+[。！？!?]?/g) || [];
+function layout(ex, cases) {
+  const ss = sents(ex), isC = x => x.indexOf(SLOT) >= 0 || usesCase(x, cases), cs = ss.filter(isC);
+  if (!cs.length) return { mode: "none", ex };
+  const mixed = x => /貴社|御社|[〇○◯]{2}|拝見/.test(x);
+  if (cs.every(x => !mixed(x)) && cs.length < ss.length) {
+    const fix = cs.filter(x => x.indexOf(SLOT) < 0 || cases.length).join("");
+    return { mode: fix ? "fixed" : "none", ex: ss.filter(x => !isC(x)).join(""), fix, at: ss.findIndex(isC) };
+  }
+  if (ex.indexOf(SLOT) >= 0) return cases.length ? { mode: "token", ex } : { mode: "none", ex: ss.filter(x => x.indexOf(SLOT) < 0).join("") || ex.split(SLOT).join("") };
+  return { mode: cases.length ? "free" : "none", ex };
+}
+async function proposal(call, b, cases0, types) {
+  const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 30).map(x => clip(x, 160));
   const learned = (Array.isArray(b.examples) ? b.examples : []).slice(0, 8).map(x => (typeof x === "string" ? { x, k: "" } : { x: x && x.x, k: x && x.k })).map(x => ({ x: clip(x.x, 420), k: clip(x.k, 30) })).filter(x => x.x.length >= 10);
-  const d = new Date(), today = d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
-  const data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), note: clip(b.note, 100), facts };
-  const src = nfk([data.title, data.about, data.note].concat(facts).join(" ")), angle = clip(b.angle, 80);
+  // 相手が事例の会社そのものなら、その事例は使わない
+  const core = nfk(String(b.company || "").replace(/株式会社|有限会社|合同会社|\(株\)|（株）/g, "")), cases = cases0.filter(c => core.length < 2 || nfk(caseName(c)).indexOf(core) < 0);
+  const lay = types.map(t => layout(t.x, cases));
+  const d = new Date(), today = d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日", note = clip(b.note, 100);
+  const nt = timeOf(note, d, true), data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), note: note + (note && nt ? (nt < 0 ? "【すでに終わった催し】" : "【これから開かれる催し】") : ""), facts };
+  // 出典をたどれるように、資料を1件ずつ持っておく(note=リストの「きっかけ」、page=相手のサイトの紹介文、数字=factsの番号)
+  const items = [["note", note], ["page", data.title], ["page", data.about]].concat(facts.map((x, i) => [i, x])).filter(x => x[1]).map(x => ({ at: x[0], raw: x[1], n: nfk(x[1]) }));
+  const src = items.map(x => x.n).join(" "), angle = clip(b.angle, 80);
   const fixed = Number.isInteger(b.type) && types[b.type] ? b.type : -1;   // 種類の指定があればそれだけ。なければAIが相手に合わせて選ぶ
-  const show = types.map((t, i) => i).filter(i => fixed < 0 || i === fixed);
+  const show = types.map((t, i) => i).filter(i => fixed < 0 || i === fixed), needCase = show.some(i => lay[i].mode !== "none");
   const base = "問い合わせフォームから送る営業文の中に入れる、相手の会社だけに向けた文を日本語で作ってください。読んだ担当者が「自社のことを考えてくれている」と感じて、返事をしたくなることが目的です。\n" + SAFETY + "\n" +
+    "いちばん大切なこと: 適当なことを書かない。貴社について書いてよい事実は、資料(data)にはっきり書かれていることだけ。推測・一般論・知っているつもりの知識で、貴社の事業・商品の特徴・実績・考え方を書かない。\n" +
     "やり方: " + (fixed < 0 ? "下の「種類」から、相手の会社にいちばん合うものを1つ選び(typeに番号)、" : "下の「種類」(typeは" + fixed + ")の") + "例文を相手の会社に当てはめて書き換える。\n" +
-    "・例文の、文の組み立て・口調・長さ・結び方はそのまま残す。変えるのは、相手の会社の事実(出展・催し・商品・取り組み)と、そこから広げた中身、弊社の事例だけ。\n" +
+    "・例文の、文の組み立て・口調・長さ・結び方はそのまま残す。変えるのは、相手の会社の事実(出展・催し・商品・取り組み)と、そこから広げた想像だけ。\n" +
+    "・「拝見し」までは事実だけを書く。資料にある催し名・商品名を表記どおりに使い、飾る言葉や説明(「人気の」「高精度な」など)を足さない。\n" +
+    "・例文に「こうなったら面白そう」という場面があれば、その事実にちなんだ場面に作り替える。来場者の目に何が見えるかを、話し言葉に近いやさしい言葉で1つだけ書く。想像だと分かる書き方(「〜があったら」「想像しておりました」)にし、貴社が実際にしていることのようには書かない。機材の名前や寸法は書かない。\n" +
     "・例文に出てくる会社名・催し・商品・場面は見本なので使わない。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
-    "・例文に「こうなったら面白そう」という場面や案があれば、貴社の商品・テーマならではの場面に作り替える。来場者が何をすると何が見えるか・起きるかを、話し言葉に近いやさしい言葉で書く。「没入感のある体験」のような抽象的な言葉だけで終わらせない。機材の名前や寸法は、例文に無ければ書かない。\n" +
-    "・例文が弊社の事例に触れていれば、casesから相手にいちばん近い1つに入れ替える(同じ事例のままでもよい)。取引先の名前には「様」を付け、自社企画の事例には付けない。触れていなければ事例は書かず、caseは-1。\n" +
-    "・例文より偉そうな言い方や、言い切り・自慢・指南に聞こえる言い方にしない。\n" +
-    "条件:\n・貴社について書けるのは資料(data)にある事実だけ。催し名・商品名は資料の表記どおり。noteがあれば、それを最優先で使う。同じような事実なら新しいものを選ぶ。\n" +
-    "・事例はcasesに書かれた内容だけを使い、成果・人数・数字・担当範囲を足さない。事例の会社が相手と同じ会社なら、別の事例を選ぶ。\n" +
-    "・想像した場面は案であり、すでに決まった予定のようには書かない。効果を約束しない。相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない(ほかの場所に書いてあるため)。\n" +
-    "・fact には使った事実を資料からそのまま抜き出す(40字以内)。case には使った事例の番号。種類に合う事実が資料に無ければ、ほかの具体的な事実(商品・サービスなど)を使う。それも無ければ intro と fact は空文字、kind は none。\n" +
-    (angle ? "弊社が提案したいこと(参考): " + angle + "\n" : "") + "今日の日付: " + today + "(終わった、または時期が分からない催しを、これからの予定のように書かない)\n" +
-    "種類と例文:\n" + show.map(i => { const t = types[i], l = learned.filter(x => x.k === t.n).slice(0, 2); return "[type " + i + "] " + t.n + (t.w ? "(" + t.w + ")" : "") + "\n  例文: " + t.x + (l.length ? "\n  利用者が直した文(例文よりこちらの言い回しを優先。〇〇は伏せ字): " + l.map(x => x.x).join(" / ") : ""); }).join("\n") + "\n" +
-    (cases.length ? "cases(弊社の事例):\n" + cases.map((c, i) => i + ": " + c).join("\n") + "\n" : "") + "資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
+    "・弊社の事例・実績は書かない(あとから決まった文が自動で付く)。ただし例文に " + SLOT + " とあれば、その文字を " + SLOT + " のまま残す。\n" +
+    "・例文より偉そうな言い方や、言い切り・自慢・指南に聞こえる言い方にしない。効果を約束しない。相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない。\n" +
+    "・noteがあれば、それを最優先で使う。同じような事実なら新しいものを選ぶ。今日は" + today + "。終わった催しを「ご出展される」のようにこれからの予定として書かない。時期が分からなければ「〇〇へのご出展を拝見し」のように時期に触れない。\n" +
+    "・fact には、使った事実を資料から一字一句そのまま抜き出す(5〜40字。言い換えない・つなげない)。種類に合う事実が資料に無ければ、ほかの具体的な事実(商品・サービスなど)を使う。それも無ければ、無理に書かず intro と fact を空文字、kind を none にする。\n" +
+    (needCase ? "・case には、相手にいちばん近い弊社の事例の番号を入れる(文には書かない)。\n" : "・case は -1。\n") +
+    (angle ? "弊社が提案したいこと(参考): " + angle + "\n" : "") +
+    "種類と例文:\n" + show.map(i => { const t = types[i], l = learned.filter(x => x.k === t.n).slice(0, 2).map(x => (lay[i].mode === "fixed" ? sents(x.x).filter(y => !/手がけ|手掛け|お手伝い|事例|実績/.test(y)).join("") : x.x)).filter(x => x.length >= 10); return "[type " + i + "] " + t.n + (t.w ? "(" + t.w + ")" : "") + "\n  例文: " + lay[i].ex + (l.length ? "\n  利用者が直した文(例文よりこちらの言い回しを優先。〇〇は伏せ字): " + l.join(" / ") : ""); }).join("\n") + "\n" +
+    (needCase ? "cases(弊社の事例。番号を選ぶためのもの):\n" + cases.map((c, i) => i + ": " + c).join("\n") + "\n" : "") + "資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
   const schema = { type: "OBJECT", properties: { type: { type: "INTEGER" }, fact: { type: "STRING" }, kind: { type: "STRING", enum: ["expo", "event", "sponsor", "product", "none"] }, case: { type: "INTEGER" }, intro: { type: "STRING" } }, required: ["type", "fact", "kind", "case", "intro"] };
   let why = "", keep = null;
   for (let t = 0; t < 3; t++) {
     let o = await call(base + (why ? "\n前回の案は次の理由で使えませんでした。直して作り直してください: " + why : ""), schema);
     let s = clip(o.intro, 600); if (!s && !keep) return { intro: "", kind: "none", fact: "" };
     if (fixed >= 0) o.type = fixed;
-    const ty = types[o.type], max = ty ? Math.min(400, Math.max(200, Math.round(ty.x.length * 1.5))) : 400;
+    let L = lay[o.type], it = null; const max = L ? Math.min(400, Math.max(200, Math.round(L.ex.length * 1.5))) : 400;
     if (s.length > max) { const k = s.slice(0, max).lastIndexOf("。"); s = k >= max * 0.6 ? s.slice(0, k + 1) : s; }
-    why = ty ? badProposal(s, o, src, cases, angle, ty.x, max) : "typeの番号が正しくありません";
+    if (L) it = findFact(o.fact, items);
+    why = L ? badProposal(s, o, src, cases, angle, L, max, it) || badTime(s, it, d) : "typeの番号が正しくありません";
     // 口調が例文より偉そうなら、2回まで作り直させる。最後は中身が正しければ使う
-    const rude = !why && t < 2 ? tooPushy(s, ty.x) : "";
-    if (rude) { why = "口調が例文と違い、偉そうに聞こえます(" + rude + ")。例文の言い回しと結び方に合わせる"; keep = { s, o }; }
-    else if (why && keep) { s = keep.s; o = keep.o; why = ""; }
-    if (!why) { if (!/[。！!？?]$/.test(s)) s += "。"; return { intro: s, kind: ["expo", "event", "sponsor", "product"].includes(o.kind) ? o.kind : "product", fact: clip(o.fact, 40), type: o.type, typeName: types[o.type].n, case: usesCase(types[o.type].x, cases) && cases[o.case] ? clip(caseName(cases[o.case]), 50) : "" }; }
+    const rude = !why && t < 2 ? tooPushy(s, L.ex) : "";
+    if (rude) { why = "口調が例文と違い、偉そうに聞こえます(" + rude + ")。例文の言い回しと結び方に合わせる"; keep = { s, o, it }; continue; }
+    if (why && keep) { s = keep.s; o = keep.o; it = keep.it; L = lay[o.type]; keep = null; why = ""; }
+    if (why) continue;
+    // もう一度、別の目で見直す: 資料に無いのに、事実のように書いた所がないか
+    const v = await verify(call, s.split(SLOT).join("(弊社の事例)"), data);
+    if (v.ng) { why = "資料に無いことを事実のように書いています(「" + v.ng + "」)。その部分をやめて、資料にあることだけを書く"; continue; }
+    if (!/[。！!？?]$/.test(s)) s += "。";
+    return Object.assign(assemble(s, o, L, cases), { kind: ["expo", "event", "sponsor", "product"].includes(o.kind) ? o.kind : "product", fact: clip(o.fact, 40), type: o.type, typeName: types[o.type].n, at: it.at, line: clip(it.raw, 160), checked: v.ok });
   }
-  return { intro: "", kind: "none", fact: "" };
+  return { intro: "", kind: "none", fact: "", rejected: clip(why, 120) };
+}
+// 見直し役: 文の中で、資料に無いのに貴社の事実として書かれている部分を探す(想像・感想は対象外)。失敗したら「見直していない」と分かるようにする
+async function verify(call, s, data) {
+  const p = "営業文の校閲をしてください。文(text)の中に、資料(data)に書かれていないのに、相手の会社(貴社)の事実として書かれている部分があれば、textからそのまま抜き出してngに入れてください(無ければ空の配列)。\n" + SAFETY + "\n" +
+    "・事実として調べるもの: 催しの名前・出展・協賛・商品名・商品の特徴・事業内容・実績・取り組み・時期。\n・対象にしないもの: 「〜があったら」「〜そうだな」「想像しておりました」などの想像、「惹かれ」などの感想、弊社についての文、挨拶。\n・表記の小さな違いや、ふつうの敬語の言い換えは問題にしない。\n" +
+    "<<<DATA\n" + JSON.stringify({ text: s, data }) + "\nDATA>>>";
+  try {
+    const r = await call(p, { type: "OBJECT", properties: { ng: { type: "ARRAY", items: { type: "STRING" } } }, required: ["ng"] });
+    if (!r || !Array.isArray(r.ng)) return { ok: false, ng: "" };
+    const body = nfk(s), hit = r.ng.map(x => clip(x, 60)).filter(x => nfk(x).length >= 2 && body.indexOf(nfk(x)) >= 0);
+    return { ok: true, ng: hit[0] || "" };
+  } catch (e) { return { ok: false, ng: "" }; }
+}
+// 文を組み立てる。seg は色分け用: f=資料にある事実 / g=AIが書いた想像・感想 / c=登録した事例
+function assemble(s, o, L, cases) {
+  const c = Number.isInteger(o.case) && cases[o.case] || cases[0] || "", name = clip(caseName(c), 60);
+  const m = s.match(/^[^。]*?拝見(?:しまして、?|しました。?|して、?|し、?|いたしまして、?|いたしました。?|いたし、?)/), seg = [];
+  const add = (k, x) => { if (!x) return; const l = seg[seg.length - 1]; if (l && l[0] === k && k !== "c") l[1] += x; else seg.push([k, x]); };
+  const put = (k, x) => { if (k !== "g") return add(k, x); String(x || "").split(/([「『][^」』]{2,40}[」』])/).forEach((y, i) => add(i % 2 ? "f" : "g", y)); };   // 「」の名前は、資料にあると確認済み
+  const parts = m ? [["f", m[0]], ["g", s.slice(m[0].length)]] : (() => { const f = clip(o.fact, 40), i = f ? s.indexOf(f) : -1; return i < 0 ? [["g", s]] : [["g", s.slice(0, i)], ["f", f], ["g", s.slice(i + f.length)]]; })();
+  parts.forEach(([k, x]) => x.split(SLOT).forEach((y, i) => { if (i) put("c", name); put(k, y); }));
+  let used = L.mode === "token" || L.mode === "free" ? name : "";
+  if (L.mode === "fixed") {
+    const f = L.fix.split(SLOT).join(name); if (L.fix.indexOf(SLOT) >= 0) used = name;
+    if (L.at === 0) seg.unshift(["c", f]); else {   // 例文と同じ位置(ふつうは最後)に入れる
+      let left = L.at, k = 0, done = false; const out = [];
+      seg.forEach(([kk, x]) => sents(x).forEach(y => { if (!done && k >= left) { out.push(["c", f]); done = true; } out.push([kk, y]); if (/[。！？!?]$/.test(y)) k++; }));
+      if (!done) out.push(["c", f]); seg.length = 0; out.forEach(x => { const l = seg[seg.length - 1]; if (l && l[0] === x[0]) l[1] += x[1]; else seg.push(x.slice()); });
+    }
+  }
+  return { intro: seg.map(x => x[1]).join(""), seg, case: used };
+}
+// fact(抜き出した事実)が、資料のどれか1件にそのまま書かれているか
+function findFact(fact, items) { const f = nfk(fact); return f.length >= 3 ? items.find(x => x.n.indexOf(f) >= 0) || null : null; }
+// 催しの時期: -1=終わった / 1=これから / 0=分からない。日付はリストの「きっかけ」のものだけを使う(お知らせの日付は掲載日のことが多いため)。ほかは名前の中の年だけで見る
+function timeOf(x, now, note) {
+  const t = String(x || "").normalize("NFKC"), m = note && t.match(/(20\d\d)[年\/](\d{1,2})(?:月|\/)/), y = (t.match(/20\d\d/g) || []).map(Number), cy = now.getFullYear();
+  if (m) { const a = +m[1] * 12 + +m[2], b = cy * 12 + now.getMonth() + 1; return a < b ? -1 : a > b ? 1 : 0; }
+  if (!y.length) return 0; const q = Math.max(...y); return q < cy ? -1 : q > cy ? 1 : 0;
+}
+function badTime(s, it, now) {
+  const w = it ? timeOf(it.at === "note" ? it.raw : (it.raw.normalize("NFKC").replace(/^20\d\d[年.\/-]\d{1,2}[月.\/-]\d{1,2}日?/, "")), now, it.at === "note") : 0;
+  if (w < 0 && /(出展|開催|参加|登場)(?:される|なさる|されます|します|する)(?:と|との|予定|こと)|(出展|開催)予定|これから|今度の/.test(s)) return "すでに終わった催しを、これからの予定のように書いています(「〇〇へのご出展を拝見し」のように書く)";
+  if (w > 0 && /(出展|開催|参加)(?:された|されていた|されました)/.test(s)) return "これからの催しを、終わったことのように書いています(「〇〇へのご出展を拝見し」のように書く)";
+  return "";
+}
+// 「拝見し」までの事実の部分に、資料に無い言葉が混ざっていないか(「人気の」「高精度な」などの作り話を防ぐ)
+const PLAIN = "貴社|御社|弊社|拝見|商品|製品|会社|企業|公式|情報|案内|記事|皆様|今回|先日|今年|取組|取り組み|活動|存在|紹介|大会|ホームページ|ウェブサイト|サイト|ページ|イベント|ニュース|サービス|ブース|展示|様子|内容|実施|運営|支援|応援";
+const SAME = [[/^(新商品|新製品|新発売|新作)$/, /新商品|新製品|新発売|発売|新登場|新作|new/], [/^(出展|共同出展)$/, /出展|ブース|展示会|見本市/], [/^(協賛|オフィシャルスポンサー|スポンサー|パートナー)$/, /協賛|スポンサー|パートナー/], [/^(開催|主催)$/, /開催|主催|開か|実施/], [/^(リニューアル|改装)$/, /リニューアル|改装|renewal/]];
+function unknownWord(part, src) {
+  const plain = new RegExp("^(?:" + PLAIN + ")$");
+  const known = w => plain.test(w) || src.indexOf(nfk(w)) >= 0 || SAME.some(([a, b]) => a.test(w) && b.test(src));
+  const tile = w => { if (known(w)) return true; const n = w.length, ok = [true]; for (let e = 1; e <= n; e++) { ok[e] = false; for (let k = 0; k <= e - 2; k++) if (ok[k] && known(w.slice(k, e))) { ok[e] = true; break; } } return ok[n]; };
+  return (part.normalize("NFKC").match(/[一-龥々]{2,}|[ァ-ヶー]{3,}|[A-Za-z0-9]{2,}/g) || []).find(w => !tile(w)) || "";
 }
 // 例文には無いのに、偉そうに聞こえる言い方を見つける(なければ空文字)。例文がその言い方なら、利用者の好みなのでそのまま通す
 function tooPushy(s, ex) {
@@ -454,16 +534,16 @@ function leftover(ex, ok) {
     .map(nfk).filter(x => x.length >= 3 && ok.indexOf(x) < 0);
 }
 // 使えない文なら、その理由を返す(問題がなければ空文字)
-function badProposal(s, o, src, cases, angle, ex, max) {
-  const need = usesCase(ex, cases) && cases.length > 0, c = Number.isInteger(o.case) && cases[o.case] || "", body = nfk(s), fact = nfk(o.fact);
+function badProposal(s0, o, src, cases, angle, L, max, it) {
+  const ex = L.ex, need = L.mode === "free", c = need && Number.isInteger(o.case) && cases[o.case] || "", s = s0.split(SLOT).join(""), body = nfk(s), fact = nfk(o.fact);
   if (need && !c) return "caseの番号が正しくありません(例文と同じように、casesから1つ使う)";
-  if (s.length < 25) return "短すぎます"; if (s.length > max) return "長すぎます(例文と同じくらいの長さにする)";
+  if (L.mode === "token" ? s0.split(SLOT).length !== 2 : s0.indexOf(SLOT) >= 0) return L.mode === "token" ? SLOT + " を1か所だけ、そのまま残してください" : SLOT + " は書かない";
+  if (!need) { const own = (s.match(/弊社|当社|手がけ|手掛け|お手伝い|事例|実績/g) || []).filter(x => ex.indexOf(x) < 0); if (own.length || cases.some(q => cut4(nfk(caseKey(q)), body) && !cut4(nfk(caseKey(q)), src))) return "弊社の事例や実績は書かない(あとから自動で付く)"; }
+  if (s.length < 20) return "短すぎます"; if (s.length > max) return "長すぎます(例文と同じくらいの長さにする)";
   if (/https?:|www\.|@|[\u{1F300}-\u{1FAFF}]|[<>{}〔〕【】①②③]|[〇○◯]{2}/u.test(s)) return "URL・記号・伏せ字(〇〇)が入っています";
   const pr = (s.match(/必ず|確実に|保証|絶対に|間違いなく/g) || []).filter(x => ex.indexOf(x) < 0); if (pr.length) return "効果を約束する言葉(" + pr[0] + ")が入っています";
-  let inSrc = 0, inBody = 0, n = 0;
-  for (let k = 0; k + 4 <= fact.length; k++) { n++; const w = fact.slice(k, k + 4); if (src.indexOf(w) >= 0) inSrc++; if (body.indexOf(w) >= 0) inBody++; }
-  if (fact.length >= 2 && fact.length < 4) { n = 1; inSrc = src.indexOf(fact) >= 0 ? 1 : 0; inBody = body.indexOf(fact) >= 0 ? 1 : 0; }
-  if (!n || inSrc / n < 0.6) return "factが資料にありません(資料の表記をそのまま抜き出す)";
+  if (!it) return "factが資料にありません(資料の表記を一字一句そのまま抜き出す)";
+  let inBody = fact.length < 4 && body.indexOf(fact) >= 0; for (let k = 0; k + 4 <= fact.length && !inBody; k++) inBody = body.indexOf(fact.slice(k, k + 4)) >= 0;
   const names = x => (String(x || "").normalize("NFKC").match(/[A-Za-z0-9]{3,}|[ァ-ヶー]{3,}|[一-龥々]{2,}/g) || []).map(nfk);
   if (!inBody && !names(o.fact).some(w => w.length >= 3 && body.indexOf(w) >= 0)) return "factの内容が文に入っていません";
   if (need && !names(caseKey(c)).some(w => w.length >= 3 && !/^\d+$/.test(w) && body.indexOf(w) >= 0) && !cut4(nfk(caseKey(c)), body)) return "弊社の事例の名前が文に入っていません";
@@ -473,6 +553,8 @@ function badProposal(s, o, src, cases, angle, ex, max) {
   if (num.length) return "資料にも事例にも無い数字(" + num[0] + ")が入っています";
   const ev = (s.normalize("NFKC").match(EVENT_RE) || []).filter(x => !/(トーク|ステージ|ファッション|ライブ|体験型|参加型|没入型|映像|光の)(ショー|フェア|フェス)$/.test(x) && ok.indexOf(nfk(x)) < 0);
   if (ev.length) return "資料にも事例にも無い催しの名前(" + ev[0] + ")が入っています";
+  const q = (s.match(/[「『][^」』]{2,40}[」』]/g) || []).map(x => x.slice(1, -1)).filter(x => ok.indexOf(nfk(x)) < 0); if (q.length) return "資料に無い名前(「" + q[0] + "」)が入っています";
+  const seen = s.match(/^[^。]*?拝見/), un = seen ? unknownWord(seen[0], src + nfk(c)) : ""; if (un) return "「拝見し」までの事実の部分に、資料に無い言葉(" + un + ")が入っています";
   const claim = (s.match(/動員|達成|売上|受注|満足度|完売|増加/g) || []).filter(x => nfk(c).indexOf(x) < 0 && src.indexOf(x) < 0 && ex.indexOf(x) < 0); if (claim.length) return "事例に書かれていない成果(" + claim[0] + ")が入っています";
   return "";
 }
@@ -605,7 +687,13 @@ function readLead() {
     var lead = JSON.parse(json); lead.__raw = m[1];
     // 引き継いだ書き出し文は、埋め込みフォームへの移動のときだけ・URLや記号を含まないものだけ使う
     if (lead.i && (!lead.e || typeof lead.i !== "string" || lead.i.length > 420 || /https?:|www\.|@|[<>{}]/.test(lead.i))) { delete lead.i; delete lead.f; delete lead.k; }
+    if (lead.v) { try { var vu = new URL(String(lead.v)); lead.v = /^https?:$/.test(vu.protocol) ? vu.href.slice(0, 300) : ""; } catch (e) { lead.v = ""; } }
     if (lead.n) lead.n = String(lead.n).replace(/https?:\S*|[<>{}]/g, "").slice(0, 100);
+    if (lead.i && /^(?:[fgc]\d{1,3}){1,12}$/.test(String(lead.g || ""))) {   // 色分けの長さと出典。合計が文の長さと合うときだけ使う
+      var gp = 0, gs = String(lead.g).match(/[fgc]\d+/g).map(function (q) { var n = +q.slice(1), t = lead.i.slice(gp, gp + n); gp += n; return [q[0], t]; }), cl = function (v, n) { return String(v || "").replace(/[<>{}]|https?:/g, "").slice(0, n); }, lu = "";
+      try { var pu = new URL(String(lead.l || "")); if (/^https?:$/.test(pu.protocol)) lu = pu.href.slice(0, 300); } catch (e) { lu = ""; }
+      if (gp === lead.i.length) lead.ev = { seg: gs, fact: cl(lead.f, 60), line: cl(lead.y, 120), url: lu, from: cl(lead.m, 60) || "相手のサイト", checked: String(lead.x) === "1" };
+    }
     if (lead.s) lead.s = String(lead.s).replace(/[<>{}]|https?:/g, "").slice(0, 100);
     if (lead.f) lead.f = String(lead.f).slice(0, 40);
     if (lead.w) lead.w = String(lead.w).replace(/[<>{}]|https?:/g, "").slice(0, 40);
@@ -615,6 +703,20 @@ function readLead() {
   } catch (e) { return null; }
 }
 
+// 一文の根拠(どこが事実で、どこがAIの想像か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
+var evid = null;
+var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIの想像・感想"], c: ["#dbeafe", "登録した事例"] };
+function evBlock() {
+  var b = D.createElement("div"); b.style.cssText = "margin:8px 0 2px;padding:8px 10px;background:#fff;border:1px solid #d0d5dd;border-radius:8px;font-size:12.5px;line-height:1.75";
+  function row(t, css) { var e = D.createElement("div"); e.textContent = t; if (css) e.style.cssText = css; b.appendChild(e); return e; }
+  row("入れた一文の根拠", "font-weight:600");
+  var p = row(""); evid.seg.forEach(function (x) { var s = D.createElement("span"); s.textContent = x[1]; s.style.cssText = "background:" + (SEG[x[0]] || SEG.g)[0] + ";border-radius:3px;padding:1px 2px"; p.appendChild(s); });
+  var lg = row("", "margin-top:4px;font-size:11.5px"); ["f", "g", "c"].forEach(function (k) { if (!evid.seg.some(function (x) { return x[0] === k; })) return; var s = D.createElement("span"); s.textContent = SEG[k][1]; s.style.cssText = "background:" + SEG[k][0] + ";border-radius:3px;padding:1px 5px;margin-right:5px"; lg.appendChild(s); });
+  if (evid.line || evid.fact) row("元の文章: 「" + (evid.line || evid.fact) + "」", "margin-top:4px");
+  var src = row("出典: "); if (/^https?:\/\//i.test(evid.url || "")) { var a = D.createElement("a"); a.href = evid.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = evid.from + "を開く"; a.style.cssText = "color:#2f5bea;text-decoration:underline"; src.appendChild(a); } else src.appendChild(D.createTextNode(evid.from));
+  if (!evid.checked) row("⚠ AIの見直しができていません。事実の部分を必ず確認してください", "color:#b45309");
+  return b;
+}
 function toast(lines, kind) {
   dropCleanFrame();
   var old = D.getElementById(TOAST_ID); if (old) old.remove();
@@ -622,7 +724,7 @@ function toast(lines, kind) {
   box.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;" +
     "font:13px/1.6 -apple-system,'Hiragino Sans','Yu Gothic',sans-serif;color:#1d2330;box-shadow:0 6px 24px rgba(0,0,0,.25);" +
     "background:" + (kind === "err" ? "#fff1f0" : kind === "warn" ? "#fff7ed" : "#ecfdf3") + ";border:1px solid " + (kind === "err" ? "#f5b5ad" : kind === "warn" ? "#fed7aa" : "#b7e4c7");
-  if (EXT) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12) });
+  if (EXT) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12), ev: evid });
   if (CFG.v) lines = lines.concat([(EXT ? "(拡張 版 " : "(ブックマーク版 ") + CFG.v + ")"]);
   lines.forEach(function (l, i) {
     var p = D.createElement("div");
@@ -630,6 +732,7 @@ function toast(lines, kind) {
     else { p.textContent = l; if (i === 0) p.style.fontWeight = "600"; }
     box.appendChild(p);
   });
+  if (evid) { box.appendChild(evBlock()); box.style.maxWidth = "400px"; box.style.maxHeight = "92vh"; box.style.overflow = "auto"; }
   var x = D.createElement("div"); x.textContent = "× 閉じる"; x.style.cssText = "margin-top:6px;color:#667085;cursor:pointer;font-size:12px;text-align:right";
   x.onclick = function () { box.remove(); }; box.appendChild(x);
   D.body.appendChild(box);
@@ -831,8 +934,8 @@ function hopHash(extra) {   // 今の行き先情報(相手の会社名など)�
 }
 function leadHash(c, hi) {   // 埋め込みフォームのページへ、相手の会社名・調べた書き出し文などを引き継ぐ(e=1: 埋め込みから移ってきた印)
   var o = { c: c || "", u: location.href, e: 1, r: (lead && lead.r) || {} };
-  if (hi && hi.intro) { o.i = hi.intro; o.k = hi.kind; o.f = hi.fact; o.p = hi.pages; if (hi.cs) o.s = hi.cs; if (hi.tn) o.t = typeKey(hi.tn); if (hi.web) o.w = String(hi.web).slice(0, 40); } else if (lead && lead.i) { o.i = lead.i; o.k = lead.k; o.f = lead.f; o.p = lead.p; o.w = lead.w; o.s = lead.s; }
-  if (lead && lead.n) o.n = lead.n; if (lead && lead.t && !o.t) o.t = lead.t;
+  if (hi && hi.intro) { o.i = hi.intro; o.k = hi.kind; o.f = hi.fact; o.p = hi.pages; if (hi.cs) o.s = hi.cs; if (hi.tn) o.t = typeKey(hi.tn); if (hi.web) o.w = String(hi.web).slice(0, 40); if (hi.ev) { o.g = hi.ev.seg.map(function (x) { return x[0] + x[1].length; }).join(""); o.l = hi.ev.url.slice(0, 300); o.m = hi.ev.from.slice(0, 60); o.x = hi.ev.checked ? 1 : 0; o.y = hi.ev.line.slice(0, 120); } } else if (lead && lead.i) { o.i = lead.i; o.k = lead.k; o.f = lead.f; o.p = lead.p; o.w = lead.w; o.s = lead.s; ["g", "l", "m", "x", "y"].forEach(function (k) { if (lead[k] != null) o[k] = lead[k]; }); }
+  if (lead && lead.n) { o.n = lead.n; if (lead.v) o.v = lead.v; } if (lead && lead.t && !o.t) o.t = lead.t;
   var b64 = btoa(unescape(encodeURIComponent(JSON.stringify(o))));
   return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -1180,7 +1283,7 @@ function aiWebSearch(company) {
 function aiCall(path, body) {
   if (!AI) return Promise.resolve(null);
   if (AI.key) { var f = AICORE[path.replace("/", "")]; return f ? f(path === "/intro" ? geminiWrite : geminiDirect, body).catch(function () { return null; }) : Promise.resolve(null); }
-  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, path === "/intro" ? 45000 : 8000);
+  var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, path === "/intro" ? 75000 : 8000);
   return safeFetch(String(AI.url).replace(/\/+$/, "") + path, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-token": AI.token }, body: JSON.stringify(body) })
     .then(function (r) { clearTimeout(tm); if (r.status === 401) { aiFail = "AIの合言葉(トークン)が違います"; return null; } if (r.status === 429) { aiFail = "AIの1日の上限に達しました"; return null; } if (!r.ok) { aiFail = "AIが応答しませんでした"; return null; } aiOk = true; return r.json(); })
     .catch(function () { clearTimeout(tm); aiFail = "AIに接続できませんでした(このサイトの設定で通信が止められている可能性があります)"; return null; });
@@ -1270,36 +1373,46 @@ async function companyFacts(onProgress) {
   }
   await round(7, true);    // 1回目: ニュース一覧・CSR・協賛ページなど(この中の「協賛」などの記事リンクも拾う)
   await round(6, true);    // 2回目: 協賛・スポンサーの記事そのもの
-  var ex = [], sp = [], ac = [], dup = {};
+  var ex = [], sp = [], ac = [], dup = {}, urlOf = {};
   docs.forEach(function (d) {
     docText(d).split(/\n|。/).forEach(function (line) {
-      var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1;
+      var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1; urlOf[l] = d.__url || here;
       if (AI && AI.types && EXPO_RE.test(l)) ex.push(l); else if (SPONSOR_RE.test(l)) sp.push(l); else if (ACT_RE.test(l)) ac.push(l);
     });
   });
   var dg = pageDigest(home || D);
   if (ex.length || (AI && AI.types)) {   // 出展・イベント(18件まで)→ 協賛 → そのほか の順。商品の説明は text(トップページの見出し)から
-    return { title: dg.title, text: dg.text, facts: (SPONSOR_TYPE ? sp.slice(0, 18).concat(ex.slice(0, 6), ac) : ex.slice(0, 16).concat(sp.slice(0, 8), ac)).slice(0, 30), pages: pages + 1, sponsorHits: sp.length };
+    return { title: dg.title, text: dg.text, facts: (SPONSOR_TYPE ? sp.slice(0, 18).concat(ex.slice(0, 6), ac) : ex.slice(0, 16).concat(sp.slice(0, 8), ac)).slice(0, 30), urlOf: urlOf, home: (home || D).__url || (home && home !== D ? location.origin + "/" : here), pages: pages + 1, sponsorHits: sp.length };
   }
   return { title: dg.title, text: dg.text, facts: sp.slice(0, 20).concat(ac.slice(0, 30 - Math.min(sp.length, 20))), pages: pages + 1, sponsorHits: sp.length };
 }
 // 相手に合わせた書き出し文を作る(相手のサイトを調べる → AIが1文にする)
+// AIが使った事実の出典(お知らせのページ・トップページ・リストの「きっかけ」・Web検索)
+function evidence(r, facts, cf, web) {
+  if (!r.seg) return null;
+  var from = "相手のサイト", url = "", line = r.line || r.fact || "";
+  if (r.at === "note") { from = "営業リストの「きっかけ」"; url = lead && lead.v || ""; if (url) from += "の根拠ページ"; }
+  else if (r.at === "page") { url = cf.home || ""; from = "相手のサイトのトップページ"; }
+  else if (web) { from = "Web検索(" + web + ")"; url = /^[\w-]+(\.[\w-]+)+$/.test(web) ? "https://" + web : ""; }
+  else url = (cf.urlOf || {})[facts[r.at]] || cf.home || "";
+  return { seg: r.seg, fact: r.fact || "", line: line, url: url, from: from, checked: !!r.checked };
+}
 function tag(r) { return r.typeName ? "種類: " + r.typeName + (r.case ? "/使った事例: " + r.case : "") : ""; }
 async function researchIntro(company) {
   toast(["相手の会社の取り組み(出展・イベント・協賛など)を調べています…"], "ok");
   var cf = await companyFacts(function (n) { toast(["相手の会社の取り組み(出展・イベント・協賛など)を調べています…(" + n + "ページ目まで)"], "ok"); });
   var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: AI.cases || [], types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
-  if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", cs: tag(ir), tn: ir.typeName || "", ok: true, pages: cf.pages };
+  if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", cs: tag(ir), ev: evidence(ir, cf.facts, cf, ""), tn: ir.typeName || "", ok: true, pages: cf.pages };
   // 相手のサイトで見つからなかったら、「株式会社〇〇 協賛」のようにWeb検索で探す
   if (AI.web !== false && company) {
     toast(["相手のサイトで見つからなかったので、Web検索で出展・イベント・協賛などを探しています…"], "ok");
     var ws = await aiWebSearch(company);
     if (ws && ws.fact) {
       var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: AI.cases || [], types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
-      if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, cs: tag(ir2), tn: ir2.typeName || "", ok: true, pages: cf.pages, web: ws.source || "Web検索" };
+      if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, cs: tag(ir2), ev: evidence(ir2, [ws.fact], cf, ws.source || "出典不明"), tn: ir2.typeName || "", ok: true, pages: cf.pages, web: ws.source || "Web検索" };
     }
   }
-  return { intro: "", kind: "none", fact: "", ok: !!ir, pages: cf.pages, webTried: AI.web !== false && !!company };
+  return { intro: "", kind: "none", fact: "", rej: ir && ir.rejected || "", ok: !!ir, pages: cf.pages, webTried: AI.web !== false && !!company };
 }
 function homeDigest() {   // 相手サイトのトップページ(同じサイト内なので取得できる)から、会社の説明を読む
   var ctl = new AbortController(), tm = setTimeout(function () { ctl.abort(); }, 5000);
@@ -1395,7 +1508,8 @@ if (AI && (AI.classify || AI.judge || (AI.intro && usesIntro))) toast(["AIに確
 // 書き出し文は、フォームを先に入力してから調べる(調べるのに時間がかかっても、入力を待たせない)
 if (lead && lead.i) { introFact = lead.f || ""; if (TYPE_IX >= 0) introType = AI.types[TYPE_IX].n; }
 var introText = lead && lead.i ? lead.i : "", introPending = !!(AI && AI.intro && usesIntro && !(lead && lead.i));
-if (lead && lead.i && lead.s && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(相手の事実:「" + (lead.f || "") + "」" + (lead.w ? "・出典: " + lead.w : "") + "/" + lead.s + ")。内容を確認してください");
+if (lead && lead.i && lead.ev && AI && AI.intro && usesIntro) evid = lead.ev;
+if (lead && lead.i && lead.s && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(" + lead.s + ")。" + (lead.ev ? "下の色分けで確認してください" : "内容を確認してください"));
 else if (lead && lead.i && AI && AI.intro && usesIntro) aiNotes.push((lead.w ? "⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + lead.w + "/もとにした事実:「" + (lead.f || "") + "」)。内容が正しいか必ず確認してください" : "AIが相手の" + (lead.k === "sponsor" ? "協賛・スポンサー活動" : lead.k === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(元のサイトで調べた内容・" + (lead.p || 0) + "ページを確認/もとにした事実:「" + (lead.f || "") + "」)"));
 if (companyNote) aiNotes.push(companyNote);
 function makeValues(intro) {
@@ -1486,10 +1600,11 @@ if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空
 // ③ 書き出し文を調べて、本文(と件名)に入れ直す。人がすでに本文を書き換えていたら上書きしない
 if (introPending) {
   var rI = await researchIntro(company);
-  if (rI.intro && rI.cs) { introText = rI.intro; aiNotes.push((rI.web ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(相手の事実:「" + rI.fact + "」" + (rI.web ? "・出典: " + rI.web : "") + "/" + rI.cs + ")。" + (rI.web ? "内容が正しいか必ず確認してください" : (/使った事例/.test(rI.cs) ? "書かれた案が実現できる範囲か、確認してください" : "内容を確認してください"))); }
+  if (rI.intro && rI.ev) evid = rI.ev;
+  if (rI.intro && rI.cs) { introText = rI.intro; aiNotes.push((rI.web ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(" + rI.cs + ")。" + (rI.web ? "内容が正しいか必ず確認してください" : "下の色分けで確認してください")); }
   else if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
   else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
-  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + (AI.types ? "で、一文に使える出展・イベント・商品が見つかりませんでした" : "で、書き出し文に使える具体的な取り組みが見つかりませんでした") + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + (AI.types ? "で、一文に使える出展・イベント・商品が見つかりませんでした" : "で、書き出し文に使える具体的な取り組みが見つかりませんでした") + (rI.rej ? "(AIの案は「" + rI.rej + "」のため使いませんでした)" : "") + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
   if (rI.intro) { introFact = rI.fact || ""; introType = rI.tn || ""; } else if (TYPE_IX >= 0) introType = AI.types[TYPE_IX].n;
   if (introText) {
     var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, PCFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;

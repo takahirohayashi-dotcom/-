@@ -183,6 +183,12 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   handle(m, sender).then((r) => reply(r || { ok: 1 }), (e) => reply({ blocked: String(e && e.message || e).slice(0, 120) }));
   return true;
 });
+// 一文の根拠(色分けと出典)。表示用の文字だけに絞る
+function cleanEv(e) {
+  if (!e || typeof e !== "object" || !Array.isArray(e.seg)) return null; const t = (v, n) => String(v || "").slice(0, n);
+  let url = ""; try { const u = new URL(e.url); if (/^https?:$/.test(u.protocol)) url = u.href.slice(0, 1000); } catch (x) { url = ""; }
+  return { seg: e.seg.slice(0, 14).filter((x) => Array.isArray(x) && /^[fgc]$/.test(x[0])).map((x) => [x[0], t(x[1], 420)]), fact: t(e.fact, 60), line: t(e.line, 170), url, from: t(e.from, 80), checked: !!e.checked };
+}
 async function handle(m, sender) {
   const tab = sender.tab, fromPanel = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel.html"));   // 拡張の自分のページ(相手のページの中の仕組みからは名乗れない)
   if (fromPanel) return panel(m);
@@ -202,7 +208,7 @@ async function handle(m, sender) {
       let host = ""; try { host = new URL(sender.url).hostname; } catch (e) { host = ""; }
       const n = await learnAdd(plain(m.items), host); if (n) await S.set({ learned: { n, t: Date.now() } }); return;
     }
-    if (m.t === "toast") { await S.set({ toast: { tabId: tab.id, kind: String(m.kind || "ok").slice(0, 8), lines: (Array.isArray(m.lines) ? m.lines : []).slice(0, 12).map((l) => String(l).slice(0, 300)) } }); return; }
+    if (m.t === "toast") { await S.set({ toast: { tabId: tab.id, kind: String(m.kind || "ok").slice(0, 8), lines: (Array.isArray(m.lines) ? m.lines : []).slice(0, 12).map((l) => String(l).slice(0, 300)), ev: cleanEv(m.ev) } }); return; }
     if (m.t === "hop" && tab.id === k.workTabId && k.lead) { const s = siteOf(m.url); if (s && !k.lead.sites.includes(s)) { k.lead.sites.push(s); k.lead.sites = k.lead.sites.slice(-8); await S.set({ lead: k.lead }); } }
     return;
   }

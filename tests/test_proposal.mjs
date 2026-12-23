@@ -2,42 +2,66 @@
 import fs from "node:fs";
 const rd = f => fs.readFileSync(new URL("../src/" + f, import.meta.url), "utf8");
 const A = new Function(rd("lib/aicore.js") + ";return AICORE;")(), cases = JSON.parse(rd("team_cases.json")), types = JSON.parse(rd("team_types.json"));
-const b = { company: "株式会社湯けむり製作所", title: "湯けむり製作所", text: "炭酸入浴剤「ゆらぎの湯」シリーズを製造", facts: ["東京インターナショナル・ギフト・ショー春2027に出展します", "ゆらぎの湯 新発売 森の香り", "湯の町マラソン2026のオフィシャルスポンサーを務めました"], cases, types, type: 0, note: "" };
+const Y = new Date().getFullYear(), N = Y + 1;
+const b = { company: "株式会社湯けむり製作所", title: "湯けむり製作所", text: "炭酸入浴剤「ゆらぎの湯」シリーズを製造", facts: [`東京インターナショナル・ギフト・ショー春${N}に出展します`, "ゆらぎの湯 新発売 森の香り", `湯の町マラソン${Y}のオフィシャルスポンサーを務めました`], cases, types, type: 0, note: "" };
 let bad = 0; const ok = (c, n) => { console.log((c ? "OK  " : "NG  ") + n); if (!c) bad++; };
-async function run(outs, extra) { const prompts = []; let i = 0; const r = await A.intro(async p => { prompts.push(p); return outs[Math.min(i++, outs.length - 1)]; }, Object.assign({}, b, extra || {})); return { r, prompts }; }
-const good = { type: 0, fact: "東京インターナショナル・ギフト・ショー春2027に出展", kind: "expo", case: 0, intro: "貴社が東京インターナショナル・ギフト・ショー春2027にご出展されると拝見し、足もとから「ゆらぎの湯」の泡が立ちのぼり、森の中のお風呂に入っているような場所があったら、思わず長居してしまいそうだなと勝手ながら想像しておりました。東京ゲームショウ2026では、セガ/アトラス様のブースを映像で包み込む空間づくりをお手伝いしており、近い形でお力になれるかもしれません。" };
-let x = await run([good]); ok(x.r.intro === good.intro && x.r.typeName === types[0].n && x.r.case.includes("東京ゲームショウ"), "例文に当てはめた文はそのまま通る"); ok(x.prompts.length === 1, "1回で済む");
-ok(x.prompts[0].includes(types[0].x) && !x.prompts[0].includes(types[3].x), "種類を選んだら、その例文だけを渡す");
-const t = async (name, ch, re) => { const o = Object.assign({}, good, ch); const y = await run([o, o, o]); ok(y.r.intro === "", name + " は使わない"); ok(re.test(y.prompts[1] || ""), "  理由を伝えて作り直させる"); };
-await t("事例に無い成果", { intro: good.intro.replace("空間づくり", "3万人を動員した空間づくり") }, /無い数字|成果/);
-await t("事例に無い数字", { intro: good.intro.replace("ような場所", "ような、滞在時間が2倍になる場所") }, /無い数字\(2倍/);
-await t("資料に無い催し", { intro: good.intro.replace("にご出展", "や東京ビューティーフェアにご出展") }, /無い催し/);
-await t("資料に無い事実", { fact: "全国に120店舗を展開" }, /factが資料に/);
-await t("効果の約束", { intro: good.intro.replace("お力になれる", "必ずお力になれる") }, /約束/);
-await t("例文が事例に触れているのに事例が無い", { intro: good.intro.split("東京ゲームショウ")[0] }, /事例の名前/);
-await t("事例の番号ちがい", { case: 99 }, /番号/);
-await t("伏せ字のまま", { intro: good.intro.replace("ゆらぎの湯", "〇〇") }, /伏せ字/);
-await t("例文の催しが残った文", { intro: good.intro.replace("足もとから", "工作機械展のように足もとから") }, /残っています|無い催し/);
-x = await run([Object.assign({}, good, { fact: "ゆらぎの湯 新発売", intro: "貴社の新商品「ゆらぎの湯」を拝見し、ぱちぱちグミのように泡がはじけて降ってくる場所があったら、つい誰かに見せたくなりそうだなと勝手ながら想像しておりました。以前、原宿「and ST」様のポップアップで、キャラクターの世界に入り込めるブースをお手伝いしたことがあり、何かご一緒できましたら嬉しく存じます。", case: 1 })], { type: 1 }); ok(x.r.intro === "" && /ぱちぱちグミ.*残って/.test(x.prompts[1]), "例文の商品名が残った文は使わない");
-{ const o = Object.assign({}, good, { fact: "ゆらぎの湯 新発売", case: 3, intro: "貴社の新商品「ゆらぎの湯」を拝見し、手をかざすと湯気が立ちのぼって森が広がる場所があったら、つい誰かに見せたくなりそうだなと勝手ながら想像しておりました。阪急うめだ本店様で、人が近づくと動き出す映像の空間をお手伝いしたことがあり、何かご一緒できましたら嬉しく存じます。" }); x = await run([o], { type: 1 }); ok(x.r.intro === o.intro, "事例は相手に近いものへ入れ替えられる"); }
-// 協賛の例文: 事例に触れていないので、事例なしで書く
-const sp = { type: 3, fact: "湯の町マラソン2026のオフィシャルスポンサー", kind: "sponsor", case: -1, intro: "湯の町マラソン2026のオフィシャルスポンサーとして大会を支えられたお取り組みを拝見し、地元の皆さまと一緒に走る姿勢に惹かれ、ご連絡いたしました。" };
-x = await run([sp], { type: 3 }); ok(x.r.intro === sp.intro && x.r.case === "", "協賛の種類は、事例なしの短い文になる");
-x = await run([Object.assign({}, sp, { intro: sp.intro.replace("湯の町マラソン2026の", "湯の町マラソン2026や大阪マラソン2027の") })], { type: 3 }); ok(x.r.intro === "", "例文の「大阪マラソン2027」が残った文は使わない");
-// おまかせ
-x = await run([sp], { type: -1 }); ok(x.r.typeName === types[3].n && types.every(q => x.prompts[0].includes(q.x)), "おまかせなら、全部の例文からAIが種類を選ぶ");
-x = await run([Object.assign({}, good, { type: 3 })], { type: 0 }); ok(x.r.typeName === types[0].n, "種類を選んだら、AIが別の番号を返しても選んだ種類で扱う");
+// ng: 見直し役の答え("err"なら失敗)
+async function run(outs, extra, ng) { const prompts = [], checks = []; let i = 0, j = 0; const r = await A.intro(async p => {
+  if (/校閲/.test(p)) { checks.push(p); const v = ng ? ng[Math.min(j++, ng.length - 1)] : []; if (v === "err") throw new Error("x"); return { ng: v }; }
+  prompts.push(p); return Object.assign({}, outs[Math.min(i++, outs.length - 1)]); }, Object.assign({}, b, extra || {})); return { r, prompts, checks }; }
+const T1 = `貴社の東京インターナショナル・ギフト・ショー春${N}へのご出展を拝見し、`, T2 = "足もとから泡が立ちのぼって、森の中のお風呂に入っているような場所があったら、思わず長居してしまいそうだなと勝手ながら想像しておりました。";
+const good = { type: 0, fact: `東京インターナショナル・ギフト・ショー春${N}に出展`, kind: "expo", case: 0, intro: T1 + T2 };
+const tail = "東京ゲームショウ2026のセガ/アトラス様ブースなどを手がけており、近い形でお力になれるかもしれません。";
+let x = await run([good]);
+ok(x.r.intro === T1 + T2 + tail, "事例の文は、登録した名前を差し込むだけ(AIは書かない)");
+ok(JSON.stringify(x.r.seg) === JSON.stringify([["f", T1], ["g", T2], ["c", tail]]), "事実・想像・事例に色分けできる");
+ok(x.r.checked && x.checks.length === 1 && x.r.at === 0 && x.r.line === b.facts[0], "見直し済みで、出典の行が分かる");
+ok(!x.prompts[0].includes("手がけており") && x.prompts[0].includes("弊社の事例・実績は書かない"), "AIへの例文から、事例の文を外している");
+ok(!/5面LED|横7m/.test(x.r.intro), "事例の細かい説明は入らない");
+const t = async (name, ch, re, extra) => { const o = Object.assign({}, good, ch); const y = await run([o, o, o], extra); ok(y.r.intro === "" && re.test(y.prompts[1] || "") && !!y.r.rejected, name + " は使わない → " + (y.prompts[1] || "").split("作り直してください: ").pop().slice(0, 60)); };
+await t("事実の部分に、資料に無い飾り(高精度な)", { intro: "貴社の高精度な技術で知られる東京インターナショナル・ギフト・ショー春" + N + "へのご出展を拝見し、" + T2 }, /資料に無い言葉/);
+await t("事実の部分に、資料に無い説明(老舗)", { intro: "老舗の貴社の" + T1.slice(3) + T2 }, /資料に無い言葉\(老舗/);
+await t("資料に無いリニューアル", { intro: T1.replace("へのご出展", "でのリニューアル") + T2 }, /資料に無い言葉\(リニューアル/);
+await t("言い換えたfact", { fact: "ギフトショーに初出展" }, /factが資料に/);
+await t("2つの行をつなげたfact", { fact: `春${N}に出展します ゆらぎの湯` }, /factが資料に/);
+await t("AIが事例を書いた", { intro: T1 + T2 + "弊社では横7mの大型LEDをお手伝いしました。" }, /事例や実績は書かない/);
+await t("AIが事例の名前を書いた", { intro: T1 + T2.replace("足もとから", "阪急うめだ本店のように足もとから") }, /事例や実績は書かない/);
+await t("無い数字", { intro: T1 + T2.replace("思わず", "滞在時間が2倍になって思わず") }, /無い数字\(2倍/);
+await t("無い催し", { intro: T1 + T2.replace("ような場所", "ような東京ビューティーフェア") }, /無い催し/);
+await t("無い商品名", { intro: T1 + T2.replace("泡が", "「きらめきの湯」の泡が") }, /資料に無い名前/);
+await t("効果の約束", { intro: T1 + T2.replace("思わず", "必ず") }, /約束/);
+await t("伏せ字のまま", { intro: T1 + T2.replace("足もと", "〇〇") }, /伏せ字/);
+await t("例文の催しが残った文", { intro: T1 + T2.replace("足もとから", "工作機械展のように足もとから") }, /残っています|無い催し/);
+// 時期
+await t("終わった催しを、これからのように", { fact: `SPORTEC ${Y}`, intro: `貴社がSPORTEC ${Y}にご出展されると拝見し、` + T2 }, /すでに終わった催し/, { note: `SPORTEC ${Y}(${Y - 1}年7月)に出展` });
+await t("これからの催しを、終わったように", { intro: T1.replace("へのご出展を", "にご出展されたのを") + T2 }, /これからの催し/);
+x = await run([Object.assign({}, good, { fact: `SPORTEC ${Y}`, intro: `貴社のSPORTEC ${Y}へのご出展を拝見し、` + T2 })], { note: `SPORTEC ${Y}(${Y - 1}年7月)に出展` }); ok(x.r.at === "note" && x.prompts[0].includes("すでに終わった催し】"), "リストの「きっかけ」を使える。終わった催しだとAIに伝える");
+// 見直し役
+x = await run([good], {}, [["森の中のお風呂"], []]); ok(x.r.intro && x.prompts.length === 2 && /事実のように書いています/.test(x.prompts[1]), "見直しで指摘されたら書き直す");
+x = await run([good], {}, [["森の中のお風呂"]]); ok(x.r.intro === "" && x.r.rejected, "直らなければ使わない(空欄にする)");
+x = await run([good], {}, [["この文には無い言葉"]]); ok(x.r.intro !== "", "文に無い指摘は無視する");
+x = await run([good], {}, ["err"]); ok(x.r.intro !== "" && x.r.checked === false, "見直しに失敗したら「見直していない」と分かる");
+// 協賛・おまかせ
+const sp = { type: 3, fact: `湯の町マラソン${Y}のオフィシャルスポンサー`, kind: "sponsor", case: -1, intro: `湯の町マラソン${Y}のオフィシャルスポンサーを務められたことを拝見し、地元の大会を支えられている姿勢に惹かれ、ご連絡いたしました。` };
+x = await run([sp], { type: 3 }); ok(x.r.intro === sp.intro && x.r.case === "" && !x.r.seg.some(q => q[0] === "c"), "協賛の種類は、事例なしの短い文になる");
+x = await run([Object.assign({}, sp, { intro: sp.intro.replace("湯の町", "大阪マラソン2027や湯の町") })], { type: 3 }); ok(x.r.intro === "", "例文の「大阪マラソン2027」が残った文は使わない");
+x = await run([sp], { type: -1 }); ok(x.r.typeName === types[3].n && types.every(q => x.prompts[0].includes(q.x.split("〔")[0].slice(0, 40))), "おまかせなら、全部の例文からAIが種類を選ぶ");
 x = await run([Object.assign({}, good, { type: 9 })], { type: -1 }); ok(x.r.intro === "", "無い種類の番号は使わない");
-x = await run([Object.assign({}, good, { intro: good.intro.replace("空間づくり", "3万人を動員した空間づくり") }), good]); ok(x.r.intro === good.intro, "2回目で直れば使う");
 x = await run([{ type: 0, fact: "", kind: "none", case: -1, intro: "" }]); ok(x.r.intro === "" && x.prompts.length === 1, "使える事実が無ければ空");
-{ // 実際に「偉そう」と言われた文
-  const off = Object.assign({}, good, { intro: "貴社の東京インターナショナル・ギフト・ショー春2027へのご出展でしたら、弊社に東京ゲームショウ2026のセガ/アトラスブースで5面LEDを使用した事例がありますので、来場者がブースの前に立つと入浴剤の製造工程が目の前に浮かび上がる展示といった施策ができます。" });
-  x = await run([off, good]); ok(x.r.intro === good.intro && /偉そう/.test(x.prompts[1]), "例文より偉そうな口調なら作り直させる");
-  x = await run([off, off, off]); ok(x.r.intro === off.intro, "直らなければ、中身が正しい文を使う");
-  const my = [{ n: "自分の型", w: "", x: "貴社の〇〇でしたら、弊社に〇〇の事例がありますので、〇〇といった施策ができます。" }];
-  x = await run([off], { types: my, type: 0 }); ok(x.r.intro === off.intro && x.prompts.length === 1, "例文がその言い方なら、例文どおりに通す(〇〇の例文も使える)");
-}
-x = await run([Object.assign({}, good, { fact: "健康博覧会2027に出展", intro: good.intro.replace("東京インターナショナル・ギフト・ショー春2027", "健康博覧会2027") })], { note: "健康博覧会2027に出展" }); ok(x.r.intro !== "", "リストの「きっかけ」を事実として使える");
-x = await run([good], { examples: [{ x: "〇〇を拝見し、こんな場面が浮かびました。", k: types[0].n }, { x: "別の種類で直した文です。使われないはず。", k: types[3].n }] }); ok(x.prompts[0].includes("こんな場面が浮かびました") && !x.prompts[0].includes("使われないはず"), "手直しのお手本は、同じ種類のときだけ使う");
-x = await run([sp], { cases: [], type: 3 }); ok(x.r.intro === sp.intro, "自社の事例が空でも、事例に触れない例文は使える");
+// 事例の扱い
+for (let i = 0; i < cases.length; i++) { x = await run([Object.assign({}, good, { case: i })]); ok(x.r.intro.includes(cases[i].split("：")[0] + "などを手がけており") && !x.r.intro.includes(cases[i].split("：")[1]), "事例" + i + ": " + x.r.seg.at(-1)[1].slice(0, 44)); }
+x = await run([Object.assign({}, good, { case: 0 })], { company: "株式会社セガ" }); ok(!x.r.intro.includes("セガ"), "相手が事例の会社なら、その事例は使わない");
+x = await run([Object.assign({}, good, { case: 99 })]); ok(x.r.intro.includes("東京ゲームショウ2026"), "番号が変でも、登録した事例から選ぶ");
+x = await run([good], { cases: [] }); ok(x.r.intro === T1 + T2, "自社の事例が空なら、事例の文は付けない");
+// 例文の書き方いろいろ
+const my = q => [{ n: "自分の型", w: "", x: q }];
+x = await run([Object.assign({}, good, { intro: T1 + T2 })], { types: my("貴社の〇〇を拝見し、〇〇があったら楽しそうだなと想像しておりました。以前、阪急うめだ本店様の空間をお手伝いしました。") }); ok(x.r.intro === T1 + T2 + "以前、阪急うめだ本店様の空間をお手伝いしました。", "事例を直接書いた例文は、その文を一字一句そのまま付ける");
+const tk = `貴社の東京インターナショナル・ギフト・ショー春${N}へのご出展でしたら、弊社に〔事例〕の事例がありますので、泡が立ちのぼる展示といった施策ができます。`;
+x = await run([Object.assign({}, good, { intro: tk })], { types: my("貴社の〇〇でしたら、弊社に〔事例〕の事例がありますので、〇〇といった施策ができます。") }); ok(x.r.intro === tk.replace("〔事例〕", cases[0].split("：")[0]) && x.prompts.length === 1, "1文の中の〔事例〕にも、名前だけを差し込む");
+x = await run([Object.assign({}, good, { intro: tk.replace("〔事例〕", "有名店") })], { types: my("貴社の〇〇でしたら、弊社に〔事例〕の事例がありますので、〇〇といった施策ができます。") }); ok(x.r.intro === "", "〔事例〕を勝手に書き換えた文は使わない");
+x = await run([good], { types: my("〔事例〕などを手がけております。貴社の〇〇を拝見し、〇〇があったら楽しそうだなと想像しておりました。") }); ok(x.r.intro.startsWith("東京ゲームショウ2026のセガ/アトラス様ブースなどを手がけております。貴社の"), "事例の文が先頭の例文は、先頭に付ける");
+// 口調・手直しのお手本
+{ const off = Object.assign({}, good, { intro: T1.replace("を拝見し、", "でしたら、") + "泡が立ちのぼる展示といった施策ができます。" });
+  x = await run([off, good]); ok(x.r.intro.startsWith(T1) && /偉そう/.test(x.prompts[1]), "例文より偉そうな口調なら作り直させる"); }
+x = await run([good], { examples: [{ x: "〇〇を拝見し、こんな場面が浮かびました。横7mのLEDをお手伝いしました。", k: types[0].n }, { x: "別の種類で直した文です。使われないはず。", k: types[3].n }] }); ok(x.prompts[0].includes("こんな場面が浮かびました") && !/使われないはず|横7m/.test(x.prompts[0]), "手直しのお手本は、同じ種類だけ・事例の文を除いて使う");
 process.exit(bad ? 1 : 0);

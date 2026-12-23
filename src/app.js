@@ -104,7 +104,7 @@ function typesRender(list) {
   const box = $("aiTypes"); box.textContent = "";
   list.forEach(t => {
     const d = document.createElement("div"); d.className = "ty";
-    d.innerHTML = '<div class="row"><label style="flex:1;margin:0">種類の名前<input class="tn" maxlength="30" placeholder="例: 展示会に出展する会社"></label><button type="button" class="sm tdel">削除</button></div><label>どんな相手か(AIが選ぶときの目安)<input class="tw" maxlength="80" placeholder="例: 展示会にブースを出している会社"></label><label>例文(この文を相手の会社に当てはめます。変えてほしい所は〇〇でも、具体的な例のままでもOK)<textarea class="tx" maxlength="400" style="min-height:96px"></textarea></label>';
+    d.innerHTML = '<div class="row"><label style="flex:1;margin:0">種類の名前<input class="tn" maxlength="30" placeholder="例: 展示会に出展する会社"></label><button type="button" class="sm tdel">削除</button></div><label>どんな相手か(AIが選ぶときの目安)<input class="tw" maxlength="80" placeholder="例: 展示会にブースを出している会社"></label><label>例文(この文を相手の会社に当てはめます。変えてほしい所は〇〇でも、具体的な例のままでもOK。〔事例〕の所には自社の事例の名前だけが入ります)<textarea class="tx" maxlength="400" style="min-height:96px"></textarea></label>';
     d.querySelector(".tn").value = t.n || ""; d.querySelector(".tw").value = t.w || ""; d.querySelector(".tx").value = t.x || "";
     d.querySelector(".tdel").onclick = () => { d.remove(); say("aiMsg", "種類を削除しました(保存を押すと確定します)", "good"); };
     box.appendChild(d);
@@ -258,7 +258,7 @@ function noteFromExpo(r) {
 function adaptAttack(headers, rows) {
   if (!headers.includes("企業名") || !headers.includes("アタック状況")) return { headers, rows, skip: null };
   const skip = rows.map(skipReason), main = rows.filter(r => /^\d+回目|断り/.test(String(r["アタック状況"] || "").trim())).length, addNote = !NOTE_COLS.some(k => headers.includes(k)) && headers.includes("展示会");
-  const keep = headers.filter(h => !/^(電話番号|メールアドレス|窓口メモ|根拠URL|注記|列 ?\d+|Column \d+)/.test(h));
+  const keep = headers.filter(h => !/^(電話番号|メールアドレス|窓口メモ|注記|列 ?\d+|Column \d+)/.test(h));
   const out = rows.map(r => { const o = {}; keep.forEach(k => { o[k] = r[k] || ""; }); if (addNote) o["きっかけ"] = noteFromExpo(r); return o; });
   return { headers: addNote ? keep.concat("きっかけ") : keep, rows: out, skip, main };
 }
@@ -323,6 +323,7 @@ function payload(n) {
   const i = rowInfo(n), r = {}; usedCols().forEach(k => { r[k] = LEADS.rows[n][k]; });
   const obj = { c: i.company, u: i.url, r }, nc = NOTE_COLS.find(k => LEADS.headers.includes(k));
   const note = nc && /\{ai_intro\}/.test((SETTINGS.subject || "") + (SETTINGS.message || "")) ? String(LEADS.rows[n][nc] || "").replace(/\s+/g, " ").trim().slice(0, 100) : ""; if (note) obj.n = note;
+  if (note && nc === "きっかけ" && /^https?:\/\/\S{4,}$/.test(LEADS.rows[n]["根拠URL"] || "")) obj.v = String(LEADS.rows[n]["根拠URL"]).slice(0, 300);   // 出典として見せるだけ(公開ページのURL)
   if (/\{ai_intro\}/.test((SETTINGS.subject || "") + (SETTINGS.message || ""))) { const t = rowType(n); if (t) obj.t = typeKey(t); }
   return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }

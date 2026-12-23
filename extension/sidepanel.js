@@ -4,6 +4,18 @@ const S = chrome.storage.session;
 const send = (m) => chrome.runtime.sendMessage(m).catch(() => {});
 let WIN = null; chrome.windows.getCurrent().then((w) => { WIN = w.id; }).catch(() => {});
 
+// 入れた一文の根拠: 事実・AIの想像・登録した事例を色分けし、出典を開けるようにする
+const SEG = { f: "事実(出典あり)", g: "AIの想像・感想", c: "登録した事例" };
+function evView(e) {
+  const el = (tag, cls, txt) => { const x = document.createElement(tag); if (cls) x.className = cls; if (txt) x.textContent = txt; return x; };
+  const b = el("div", "ev"); b.append(el("b", "", "入れた一文の根拠"));
+  const p = el("p"); e.seg.forEach(([k, x]) => p.append(el("span", "s" + k, x))); b.append(p);
+  const lg = el("div", "lg"); Object.keys(SEG).forEach((k) => { if (e.seg.some((x) => x[0] === k)) lg.append(el("span", "s" + k, SEG[k])); }); b.append(lg);
+  if (e.line || e.fact) b.append(el("div", "", "元の文章: 「" + (e.line || e.fact) + "」"));
+  const s = el("div", "", "出典: "); if (e.url) { const a = el("a", "", e.from + "を開く"); a.href = e.url; a.target = "_blank"; a.rel = "noopener noreferrer"; s.append(a); } else s.append(e.from); b.append(s);
+  if (!e.checked) b.append(el("div", "wn", "⚠ AIの見直しができていません。事実の部分を必ず確認してください"));
+  return b;
+}
 async function render() {
   const k = await S.get(["view", "toast", "notice", "workTabId", "toolTabId"]);
   const v = k.view || {}, started = !!(v.started && !v.finished);
@@ -19,6 +31,7 @@ async function render() {
   const t = k.toast, box = $("toast"); box.textContent = "";
   if (t && t.tabId === k.workTabId && Array.isArray(t.lines) && t.lines.length) {
     const d = document.createElement("div"); d.className = "note " + (/^(ok|warn|err)$/.test(t.kind) ? t.kind : "ok"); d.textContent = t.lines.join("\n"); box.appendChild(d);
+    if (t.ev) box.appendChild(evView(t.ev));
   }
   $("notice").hidden = !k.notice; $("notice").textContent = k.notice || "";
 }
