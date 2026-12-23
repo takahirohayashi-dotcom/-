@@ -27,7 +27,7 @@ ext_engine = ("/* 自動生成(build.py)。直接編集しないでください�
               "window.__ffRun = async function (CFG) {\nvar module = { exports: {} };\n" + core + "\n;var FC = module.exports;\n" + ai + "\n" + engine + "\n};\n")
 wr("extension/engine.js", ext_engine)
 manifest = {
-  "manifest_version": 3, "name": "フォーム入力アシスト", "version": "1.2.2", "version_name": "1.2.2 E-" + ENGINE_VER,
+  "manifest_version": 3, "name": "フォーム入力アシスト", "version": "1.3.0", "version_name": "1.3.0 E-" + ENGINE_VER,
   "description": "営業リストの問い合わせフォームを、作業タブ1つで次々に開いて自動入力します(送信はご自身で)。",
   "minimum_chrome_version": "116",
   "permissions": ["scripting", "storage", "sidePanel"],
@@ -47,7 +47,7 @@ wr("worker/worker.js", worker)
 # 3) 公開ページ(index.html は1ファイルで完結)
 j = lambda o: json.dumps(o, ensure_ascii=False).replace("<", "\\u003c")
 team = json.loads(rd("src/team_templates.json"))
-inline = ("<script>window.__BM_MIN = " + j(bm) + ";\nwindow.__ENGINE_VER = " + j(ENGINE_VER) + ";\nwindow.__TEAM = " + j(team) + ";\nwindow.__CASES = " + j(json.loads(rd("src/team_cases.json"))) + ";\nwindow.__WORKER = " + j(worker) + ";</script>\n"
+inline = ("<script>window.__BM_MIN = " + j(bm) + ";\nwindow.__ENGINE_VER = " + j(ENGINE_VER) + ";\nwindow.__TEAM = " + j(team) + ";\nwindow.__TYPES = " + j(json.loads(rd("src/team_types.json"))) + ";\nwindow.__CASES = " + j(json.loads(rd("src/team_cases.json"))) + ";\nwindow.__WORKER = " + j(worker) + ";</script>\n"
           "<script>\n" + core.replace("</script", "<\\/script") + "\n</script>\n<script>\n" + rd("src/app.js").replace("</script", "<\\/script") + "\n</script>")
 page = rd("src/index.html").replace("/*INLINE_SCRIPTS*/", inline)
 # GitHub Pages 版: 外部への通信先を、Gemini・Googleスプレッドシート・会社のサーバー(workers.dev)だけに限る

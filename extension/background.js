@@ -73,7 +73,10 @@ function learnAdd(items, host) {
         e.list.sort((a, b) => b.u - a.u || b.t - a.t); e.list = e.list.slice(0, s === "inq" ? 12 : 5);
       });
     });
-    if (okText(items.intro, 330) && !l.intros.some((y) => y.x === items.intro)) { l.intros.unshift({ x: items.intro, t: now }); l.intros = l.intros.slice(0, 5); n++; }
+    if (okText(items.intro, 430) && !l.intros.some((y) => y.x === items.intro)) {   // 一文のお手本は、営業対象の種類ごとに新しい3つまで
+      const k = okText(items.introType, 30) ? items.introType : "", cnt = {}; l.intros.unshift({ x: items.intro, k, t: now });
+      l.intros = l.intros.filter((y) => { const q = y.k || ""; cnt[q] = (cnt[q] || 0) + 1; return cnt[q] <= 3; }).slice(0, 24); n++;
+    }
     trim(l.kinds, 500); trim(l.picks, 300);
     return n;
   });
@@ -85,7 +88,7 @@ async function learnFor(url) {
   const kinds = {}, picks = {};
   Object.keys(l.kinds).forEach((s) => { const o = l.kinds[s]; if (o.k !== "none" || o.hosts.includes(host) || o.hosts.length >= 2) kinds[s] = o.k; });
   Object.keys(l.picks).forEach((s) => { picks[s] = l.picks[s].list.map((y) => y.v); });
-  return { kinds, picks, intros: l.intros.slice(0, 3).map((y) => y.x) };
+  return { kinds, picks, intros: l.intros.map((y) => ({ x: y.x, k: y.k || "" })) };
 }
 async function addAllowed(tabId) { const { allowTabs = [] } = await S.get("allowTabs"); if (!allowTabs.includes(tabId)) { allowTabs.push(tabId); await S.set({ allowTabs: allowTabs.slice(-50) }); } }
 const notice = (t) => S.set({ notice: String(t || "").slice(0, 300) });

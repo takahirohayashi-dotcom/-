@@ -27,7 +27,7 @@ const KN = { company: "会社名", department: "部署", position: "役職", sei
 const sigName = (s) => s.replace(/^[a-z]\|(n:)?/, "").replace(/\|p:/, " ").trim() || "(見出しなし)";
 async function renderLearn() {
   const { learn } = await chrome.storage.local.get("learn"), l = learn || {}, rows = [];
-  (l.intros || []).forEach((y) => rows.push(["intros", y.x, "一文のお手本:「" + y.x + "」", y.t]));
+  (l.intros || []).forEach((y) => rows.push(["intros", y.x, "一文のお手本" + (y.k ? "(" + y.k + ")" : "") + ":「" + y.x + "」", y.t]));
   Object.keys(l.kinds || {}).forEach((s) => rows.push(["kinds", s, "「" + sigName(s) + "」→ " + (KN[l.kinds[s].k] || l.kinds[s].k), l.kinds[s].t]));
   Object.keys(l.picks || {}).forEach((s) => { if (s !== "inq" && l.picks[s].list.length) rows.push(["picks", s, "「" + sigName(s) + "」→ " + l.picks[s].list[0].v.join("、") + " を選ぶ", l.picks[s].t]); });
   rows.sort((a, b) => b[3] - a[3]);

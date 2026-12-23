@@ -23,6 +23,8 @@ src/bookmarklet/engine.js  ブックマークの本体(相手のページで動�
 src/lib/formcore.js        入力欄の判定と入力計画(画面とブックマークで共用)
 src/lib/aicore.js          AIへの指示と答えの検証(ブックマークとサーバーで共用)
 src/team_templates.json    会社共通の本文テンプレ
+src/team_types.json        会社共通の「営業対象の種類と例文」
+src/team_cases.json        会社共通の「自社の事例」(公開済みの内容だけ)
 extension/                 Chrome拡張(作業タブ1つで次々に自動入力)。engine.js と manifest.json は build.py が作る
 worker/worker.src.js       会社のサーバー(Cloudflare Worker)のもと → worker/worker.js
 tests/test_worker.mjs      サーバーのテスト
@@ -43,7 +45,7 @@ node tests/test_worker.mjs
 リポジトリの Settings → Pages → Source を「Deploy from a branch」、Branch を `main` / `(root)` にします。
 無料プランで Pages を使うにはリポジトリを公開(Public)にする必要があります。
 このリポジトリにはキーや個人情報は含めません(キーは各社員のブラウザとブックマークにだけ入ります)。
-公開する場合、`src/team_templates.json` の本文テンプレも誰でも読めるので、社外に出してよい内容だけにしてください。
+公開する場合、`src/team_*.json`(本文テンプレ・例文・事例)も誰でも読めるので、社外に出してよい内容だけにしてください。
 
 ## 安全のための約束
 

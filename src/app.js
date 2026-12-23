@@ -11,7 +11,7 @@ const DEFAULT_SETTINGS = {
   sender: Object.fromEntries(SENDER_FIELDS.map(([k]) => [k, ""])),
   subject: "{company}様へのご提案のご相談", message: FC.DEFAULT_MESSAGE,
   inquiry_type_prefer: ["営業", "提案", "協業", "パートナー", "法人", "その他", "other"], templates: [],
-  ai: { url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: ANGLE, introFallback: "", style: "proposal", cases: null },
+  ai: { url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: ANGLE, introFallback: "", kind: "", types: null, cases: null },
 };
 const STATUS_LABEL = { done: ["済", "done"], skipped_by_user: ["スキップ", "skip"], needs_check: ["要確認", "bad"] };
 let SETTINGS, TEAM = [], TPL = [], LEADS = { headers: [], rows: [], ccol: "", ucol: "" }, SEL = new Set(), RESULTS = [], RESMAP = new Map(), BM_MIN = "";
@@ -39,10 +39,10 @@ function collectSettings() {
   ["subject", "message"].forEach(k => { const v = fixKeys($(k).value); if (v !== $(k).value) $(k).value = v; });
   s.subject = $("subject").value.trim(); s.message = $("message").value;
   s.inquiry_type_prefer = $("prefer").value.replace(/、/g, ",").split(",").map(x => x.trim()).filter(Boolean);
-  s.ai = { web: $("aiWeb").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), style: $("aiStyle").value, cases: (v => (JSON.stringify(v) === JSON.stringify(window.__CASES || []) ? null : v))($("aiCases").value.split("\n").map(x => x.trim()).filter(Boolean)), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
+  s.ai = { web: $("aiWeb").checked, angle: $("aiAngle").value.trim(), introFallback: $("aiIntroFallback").value.trim(), kind: SETTINGS.ai.kind || "", types: typesRead(), cases: (v => (JSON.stringify(v) === JSON.stringify(window.__CASES || []) ? null : v))($("aiCases").value.split("\n").map(x => x.trim()).filter(Boolean)), key: $("aiKey").value.replace(/\s+/g, ""), model: $("aiModel").value.trim(), url: $("aiUrl").value.trim(), token: $("aiToken").value.trim(), classify: $("aiClassify").checked, judge: $("aiJudge").checked, intro: $("aiIntro").checked };
   return s;
 }
-function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
+function saveSettings(msg = true) { SETTINGS = collectSettings(); { const k = (SETTINGS.ai && SETTINGS.ai.key) || ""; if (k) say("aiMsg", /^[\w.~+\/=-]{20,300}$/.test(k) ? "Geminiのキーを読み込みました(" + k.slice(0, 3) + "…" + k.slice(-3) + "、" + k.length + "文字)。ブックマークを作り直してください" : "キーの形式が読み取れません。Google AI Studio で発行したキーをそのまま貼ってください", /^[\w.~+\/=-]{20,300}$/.test(k) ? "good" : "err"); } LS.set("ff_settings", SETTINGS); refreshBookmarklet(); renderCtl(); if (msg) say("setMsg", "保存しました。ブックマークボタンも更新されました(ブックマーク済みの場合は貼り替えてください)", "good"); }
 function renderTpl(sel) {
   TPL = [...TEAM.map(t => ({ ...t, team: true })), ...(SETTINGS.templates || [])];
   const opt = (t, i) => `<option value="${i}">${esc(t.name)}</option>`;
@@ -81,15 +81,49 @@ function preview() {
 let BM_VER = "";
 // 提案まで書くときに使う自社の事例(未設定なら会社共通の事例)。「きっかけだけ」のときは渡さない
 function aiCases(ai) {
-  if (ai.style === "hook") return undefined;
   const c = (Array.isArray(ai.cases) ? ai.cases : window.__CASES || []).map(x => String(x).replace(/[<>{}]/g, "").slice(0, 140)).filter(x => x.length >= 6).slice(0, 12);
   return c.length ? c : undefined;
+}
+// ---- 営業対象の種類と例文(未設定なら会社共通のもの)
+const cleanType = t => ({ n: String(t && t.n || "").replace(/[<>{}]/g, "").trim().slice(0, 30), w: String(t && t.w || "").replace(/[<>{}]/g, "").trim().slice(0, 80), x: String(t && t.x || "").replace(/[<>{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 400) });
+function typeList(ai) { return (Array.isArray(ai.types) ? ai.types : window.__TYPES || []).map(cleanType).filter(t => t.n && t.x.length >= 15).slice(0, 10); }
+function aiTypes(ai) { const t = typeList(ai); return t.length ? t : undefined; }
+function typeKey(n) { let h = 5381; n = String(n || ""); for (let i = 0; i < n.length; i++) h = ((h << 5) + h + n.charCodeAt(i)) >>> 0; return h.toString(36); }   // engine.js と同じ計算
+// この行に使う種類: リストの「種類」列 → ④で選んだ種類 → 空(AIにおまかせ)
+function rowType(n) {
+  const list = typeList(SETTINGS.ai), col = ["種類", "営業対象"].find(k => LEADS.headers.includes(k)), nz = x => String(x || "").normalize("NFKC").toLowerCase().replace(/[\s・、。]/g, "");
+  const v = nz(col && LEADS.rows[n][col]);
+  if (v) { const hit = list.find(t => nz(t.n) === v) || list.find(t => v.length >= 2 && (nz(t.n).includes(v) || v.includes(nz(t.n)))); if (hit) return hit.n; }
+  return list.some(t => t.n === SETTINGS.ai.kind) ? SETTINGS.ai.kind : "";
+}
+function typesRead() {   // 設定画面 → 保存する形。会社共通のままなら null(共通が更新されたら追従する)
+  const v = [...document.querySelectorAll("#aiTypes .ty")].map(d => cleanType({ n: d.querySelector(".tn").value, w: d.querySelector(".tw").value, x: d.querySelector(".tx").value })).filter(t => t.n || t.x);
+  return JSON.stringify(v) === JSON.stringify((window.__TYPES || []).map(cleanType)) ? null : v;
+}
+function typesRender(list) {
+  const box = $("aiTypes"); box.textContent = "";
+  list.forEach(t => {
+    const d = document.createElement("div"); d.className = "ty";
+    d.innerHTML = '<div class="row"><label style="flex:1;margin:0">種類の名前<input class="tn" maxlength="30" placeholder="例: 展示会に出展する会社"></label><button type="button" class="sm tdel">削除</button></div><label>どんな相手か(AIが選ぶときの目安)<input class="tw" maxlength="80" placeholder="例: 展示会にブースを出している会社"></label><label>例文(この文を相手の会社に当てはめます。変えてほしい所は〇〇でも、具体的な例のままでもOK)<textarea class="tx" maxlength="400" style="min-height:96px"></textarea></label>';
+    d.querySelector(".tn").value = t.n || ""; d.querySelector(".tw").value = t.w || ""; d.querySelector(".tx").value = t.x || "";
+    d.querySelector(".tdel").onclick = () => { d.remove(); say("aiMsg", "種類を削除しました(保存を押すと確定します)", "good"); };
+    box.appendChild(d);
+  });
+}
+function kindRender() {
+  const list = typeList(SETTINGS.ai), sel = $("runKind"), col = ["種類", "営業対象"].find(k => LEADS.headers.includes(k)); sel.textContent = "";
+  [["", "AIにおまかせ(相手に合う種類を選ぶ)"]].concat(list.map(t => [t.n, t.n])).forEach(([v, l]) => { const o = document.createElement("option"); o.value = v; o.textContent = l; sel.appendChild(o); });
+  sel.value = list.some(t => t.n === SETTINGS.ai.kind) ? SETTINGS.ai.kind : "";
+  const on = /[{｛]ai_intro[}｝]/i.test((SETTINGS.subject || "") + (SETTINGS.message || ""));
+  $("kindRow").hidden = !on || !list.length;
+  const miss = col ? LEADS.rows.filter(r => String(r[col] || "").trim() && !list.some(t => { const a = String(t.n).normalize("NFKC").toLowerCase().replace(/[\s・、。]/g, ""), b = String(r[col]).normalize("NFKC").toLowerCase().replace(/[\s・、。]/g, ""); return a === b || (b.length >= 2 && (a.includes(b) || b.includes(a))); })).length : 0;
+  $("kindHint").textContent = col ? "リストの「" + col + "」列を優先します" + (miss ? "(登録した種類に合わない行が " + miss + " 件あります。その行は上の選択を使います)" : "。空欄の行は上の選択を使います") : "リストに「種類」列を作ると、会社ごとに変えられます";
 }
 function bmCfg() {
   const cfg = { sender: SETTINGS.sender, subject: SETTINGS.subject, message: SETTINGS.message, inquiry_type_prefer: SETTINGS.inquiry_type_prefer };
   const ai = SETTINGS.ai || {};
-  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 80), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false, cases: aiCases(ai) };
-  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 80), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false, cases: aiCases(ai) };
+  if (ai.key && /^[\w.~+\/=-]{20,300}$/.test(ai.key)) cfg.ai = { key: ai.key, model: (ai.model || "").replace(/[^\w.-]/g, ""), classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 80), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false, cases: aiCases(ai), types: aiTypes(ai) };
+  else if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.ai = { url: ai.url, token: ai.token, classify: !!ai.classify, judge: !!ai.judge, intro: !!ai.intro, angle: String(ai.angle || "").slice(0, 80), introFallback: String(ai.introFallback || "").slice(0, 140) , web: ai.web !== false, cases: aiCases(ai), types: aiTypes(ai) };
   // 会社のサーバー(URL+合言葉)があれば、社内で共有する学習にも使う(自分のキー方式でも)
   if (/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:|\/|$))/.test(ai.url || "") && ai.token) cfg.mem = { url: ai.url.replace(/\/+$/, ""), token: ai.token };
   // 版: エンジンと設定の中身から作る短い記号。通知の最後に出る版と、この画面の版が違えば、ブックマークが古い
@@ -185,6 +219,7 @@ function payload(n) {
   const i = rowInfo(n), r = {}; usedCols().forEach(k => { r[k] = LEADS.rows[n][k]; });
   const obj = { c: i.company, u: i.url, r }, nc = NOTE_COLS.find(k => LEADS.headers.includes(k));
   const note = nc && /\{ai_intro\}/.test((SETTINGS.subject || "") + (SETTINGS.message || "")) ? String(LEADS.rows[n][nc] || "").replace(/\s+/g, " ").trim().slice(0, 100) : ""; if (note) obj.n = note;
+  if (/\{ai_intro\}/.test((SETTINGS.subject || "") + (SETTINGS.message || ""))) { const t = rowType(n); if (t) obj.t = typeKey(t); }
   return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 function leadHref(n) { return rowInfo(n).url.split("#")[0] + "#ff=" + payload(n); }
@@ -199,7 +234,10 @@ function computeQueue() {
   return limit > 0 ? idx.slice(0, limit) : idx;
 }
 function setLink(el, href) { if (href) { el.setAttribute("href", href); el.hidden = false; } else { el.removeAttribute("href"); el.hidden = true; } }
+// 種類の選択だけをすぐ保存する(ほかの未保存の設定は触らない)
+function saveKind() { try { const s = JSON.parse(localStorage.getItem("ff_settings") || "{}"); s.ai = Object.assign({}, s.ai, { kind: SETTINGS.ai.kind }); localStorage.setItem("ff_settings", JSON.stringify(s)); } catch (_) { /* noop */ } }
 function renderCtl(focusPrimary) {
+  kindRender();
   const ctl = $("ctl"); ctl.hidden = !LEADS.rows.length;
   if (ctl.hidden) return;
   const live = !!(RUN && !RUN.finished), q = live ? RUN.queue : computeQueue(), idx = live ? RUN.idx : -1;
@@ -325,9 +363,14 @@ async function init() {
   $("senderGrid").innerHTML = SENDER_FIELDS.map(([k, l]) => `<label>${l}<input data-k="${k}"></label>`).join("");
   document.querySelectorAll("[data-k]").forEach(i => { i.value = SETTINGS.sender[i.dataset.k] || ""; });
   $("subject").value = SETTINGS.subject; $("message").value = SETTINGS.message; $("prefer").value = SETTINGS.inquiry_type_prefer.join(", ");
-  SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: ANGLE, introFallback: "", style: "proposal", cases: null }, SETTINGS.ai || {});
+  SETTINGS.ai = Object.assign({ url: "", token: "", key: "", model: "", classify: true, judge: true, intro: true, angle: ANGLE, introFallback: "", kind: "", types: null, cases: null }, SETTINGS.ai || {});
   if (SETTINGS.ai.angle === OLD_ANGLE) SETTINGS.ai.angle = ANGLE;   // 初期値のまま使っていた人は、新しい初期値にする
-  $("aiStyle").value = SETTINGS.ai.style === "hook" ? "hook" : "proposal"; $("aiCases").value = (Array.isArray(SETTINGS.ai.cases) ? SETTINGS.ai.cases : window.__CASES || []).join("\n");
+  if (SETTINGS.ai.style === "hook" && !SETTINGS.ai.kind) SETTINGS.ai.kind = "協賛・スポンサーをしている会社";   // 前の「きっかけだけ書く」に近い種類
+  delete SETTINGS.ai.style; typesRender(Array.isArray(SETTINGS.ai.types) ? SETTINGS.ai.types : window.__TYPES || []);
+  $("aiTypeAdd").onclick = () => { typesRender([...document.querySelectorAll("#aiTypes .ty")].map(d => ({ n: d.querySelector(".tn").value, w: d.querySelector(".tw").value, x: d.querySelector(".tx").value })).concat({ n: "", w: "", x: "" }).slice(0, 10)); const l = document.querySelectorAll("#aiTypes .tn"); l[l.length - 1].focus(); };
+  $("aiTypesReset").onclick = () => { typesRender(window.__TYPES || []); say("aiMsg", "会社共通の種類と例文に戻しました(保存を押してください)", "good"); };
+  $("runKind").onchange = () => { SETTINGS.ai.kind = $("runKind").value; saveKind(); renderTable(); renderCtl(); };
+  $("aiCases").value = (Array.isArray(SETTINGS.ai.cases) ? SETTINGS.ai.cases : window.__CASES || []).join("\n");
   $("aiCasesReset").onclick = () => { $("aiCases").value = (window.__CASES || []).join("\n"); say("aiMsg", "会社共通の事例に戻しました(保存を押してください)", "good"); };
   $("aiAngle").value = SETTINGS.ai.angle || ""; $("aiWeb").checked = SETTINGS.ai.web !== false; $("aiIntroFallback").value = SETTINGS.ai.introFallback || "";
   $("aiKey").value = SETTINGS.ai.key || ""; $("aiModel").value = SETTINGS.ai.model || ""; $("aiModel").addEventListener("input", () => showTestLink($("aiKey").value.replace(/\s+/g, "")));
