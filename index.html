@@ -128,7 +128,7 @@
 
 <section class="card">
   <h2><span class="step">3</span>営業リストを読み込む</h2>
-  <p class="hint">CSVファイルを選ぶか、スプレッドシートの内容(コピーしたもの)を貼り付けます。Googleスプレッドシートは「ファイル → ダウンロード → CSV」が確実です。</p>
+  <p class="hint"><b>企業アタックリスト</b>は、スプレッドシートの表を見出しごと選んでコピーし、下の欄に貼るだけです(「▶ 問い合わせを開く」の中のURLも入ります。シートの公開は不要)。連絡済み・断り・営業お断りの会社は自動で外します。CSVファイルも選べます。</p>
   <div class="grid" style="grid-template-columns:1fr 1fr">
     <label>CSVファイル<input type="file" id="csvFile" accept=".csv,.tsv,.txt"></label>
     <label>またはスプレッドシートのURL(リンク共有されたもの・取得できない場合あり)<input id="source" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
@@ -141,6 +141,7 @@
       <label>会社名の列<select id="ccol"></select></label><label>問い合わせURLの列<select id="ucol"></select></label>
     </div>
     <div class="row" style="margin-top:10px"><button class="sm" id="selUnproc">未処理のみ選択</button><button class="sm" id="selAll">すべて選択</button><button class="sm" id="selNone">解除</button><span class="msg" id="selCount" style="margin:0"></span></div>
+    <div class="row" id="flt" hidden style="margin-top:8px"><select id="fEx" style="width:auto;max-width:320px"></select><select id="fRk" style="width:auto"></select><label class="check" style="margin:0"><input type="checkbox" id="fCand" checked> 外した会社は表示しない</label></div>
     <div class="tbl" id="tbl"></div>
   </div>
 </section>
@@ -686,6 +687,7 @@ function addResult(rowIdx, status, note = "") {
   const i = rowInfo(rowIdx);
   const rec = { timestamp: new Date().toISOString().slice(0, 19), company: i.company, url: i.url, status, note };
   RESULTS.push(rec); saveResults(); RESMAP.set(i.company + "|" + i.url, status);
+  if (status === "done" && i.company) { knownAdd(i.company, "送信済み(" + (new Date().getMonth() + 1) + "/" + new Date().getDate() + ")"); LS.set("ff_known", KNOWN); }
 }
 function rowInfo(n) {
   const r = LEADS.rows[n], url = FC.cleanUrl(r[LEADS.ucol]), company = LEADS.ccol ? (r[LEADS.ccol] || "").trim() : "";
@@ -693,20 +695,38 @@ function rowInfo(n) {
 }
 function selectDefault(mode) {
   SEL = new Set();
-  LEADS.rows.forEach((_, n) => { const i = rowInfo(n); if (!i.url) return; if (mode === "all" || (mode === "unproc" && !["done", "skipped_by_user"].includes(i.status))) SEL.add(n); });
+  LEADS.rows.forEach((_, n) => { const i = rowInfo(n); if (!i.url || (LEADS.skip && LEADS.skip[n]) || !inFilter(n)) return; if (mode === "all" || (mode === "unproc" && !["done", "skipped_by_user"].includes(i.status))) SEL.add(n); });
   renderTable();
+}
+// 展示会・ランクでの絞り込み(その列があるリストだけ)
+function inFilter(n) {
+  const r = LEADS.rows[n], ex = $("fEx").value, rk = $("fRk").value;
+  return (!ex || r["展示会"] === ex) && (!rk || r["ランク"] === rk);
+}
+function filterRender() {
+  const has = k => LEADS.headers.includes(k), box = $("flt"); box.hidden = !(has("展示会") || has("ランク") || LEADS.skip);
+  if (box.hidden) return;
+  [["fEx", "展示会", "展示会: すべて"], ["fRk", "ランク", "ランク: すべて"]].forEach(([id, col, all]) => {
+    const el = $(id), v = el.value, c = new Map(); el.hidden = !has(col);
+    LEADS.rows.forEach((r, n) => { const k = r[col]; if (!k) return; if (!c.has(k)) c.set(k, 0); if (!(LEADS.skip && LEADS.skip[n]) && rowInfo(n).url && !["done", "skipped_by_user"].includes(rowInfo(n).status)) c.set(k, c.get(k) + 1); });
+    const list = [...c].filter(([, x]) => x).sort((a, b) => id === "fRk" ? "SABCD".indexOf(a[0]) - "SABCD".indexOf(b[0]) : b[1] - a[1]);
+    el.textContent = ""; [["", all]].concat(list.map(([k, x]) => [k, `${k}(${x}社)`])).forEach(([val, l]) => { const o = document.createElement("option"); o.value = val; o.textContent = l; el.appendChild(o); });
+    el.value = list.some(([k]) => k === v) ? v : "";
+  });
 }
 function renderTable() {
   if (!LEADS.rows.length) return;
-  const MAX = 500, rows = [];
-  for (let n = 0; n < Math.min(LEADS.rows.length, MAX); n++) {
-    const i = rowInfo(n); let host = ""; try { host = new URL(i.url).hostname; } catch (_) { /* noop */ }
-    const [lbl, cls] = !i.url ? ["URLなし", "none"] : (STATUS_LABEL[i.status] || ["未", "todo"]);
+  filterRender();
+  const MAX = 500, rows = [], only = !!LEADS.skip && $("fCand").checked;
+  const view = LEADS.rows.map((_, n) => n).filter(n => inFilter(n) && !(only && LEADS.skip[n] && !SEL.has(n)));
+  for (const n of view.slice(0, MAX)) {
+    const why = LEADS.skip && LEADS.skip[n], i = rowInfo(n); let host = ""; try { host = new URL(i.url).hostname; } catch (_) { /* noop */ }
+    const [lbl, cls] = !i.url ? ["URLなし", "none"] : why && !i.status ? [why, "none"] : (STATUS_LABEL[i.status] || ["未", "todo"]);
     const cur = RUN && !RUN.finished && RUN.idx >= 0 && RUN.queue[RUN.idx] === n;
     rows.push(`<tr class="${cur ? "cur" : ""}" data-row="${n}"><td><input type="checkbox" data-n="${n}" ${SEL.has(n) ? "checked" : ""} ${i.url ? "" : "disabled"}></td><td class="n">${n + 1}</td><td>${esc(i.company || "(会社名なし)")}</td><td class="h">${esc(host)}</td><td><span class="st ${cls}">${cur ? "対応中" : lbl}</span></td><td>${i.url ? `<a class="btn sm" href="${esc(leadHref(n))}" target="_blank" rel="noopener noreferrer">開く</a>` : ""}</td></tr>`);
   }
   $("tbl").innerHTML = `<table><thead><tr><th></th><th>#</th><th>会社名</th><th>サイト</th><th>状態</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table>` +
-    (LEADS.rows.length > MAX ? `<div class="hint" style="padding:8px">先頭${MAX}行のみ表示(${LEADS.rows.length}行中)。それ以降は先頭から件数を指定して順に処理してください。</div>` : "");
+    (view.length > MAX ? `<div class="hint" style="padding:8px">先頭${MAX}行のみ表示(${view.length}行中)。それ以降は先頭から件数を指定して順に処理してください。</div>` : "");
   $("tbl").querySelectorAll("input[data-n]").forEach(cb => { cb.onchange = () => { cb.checked ? SEL.add(+cb.dataset.n) : SEL.delete(+cb.dataset.n); countSel(); }; });
   countSel();
 }
@@ -716,13 +736,98 @@ function fillColSelects(cc, uc) {
   $("ccol").innerHTML = '<option value="">(なし)</option>' + opts(cc); $("ucol").innerHTML = opts(uc);
   LEADS.ccol = $("ccol").value; LEADS.ucol = $("ucol").value; $("cols").hidden = false; $("runCard").hidden = false;
 }
+// ---- 企業アタックリスト(スプレッドシート)の取り込み
+// 「▶ 問い合わせを開く」のようなリンクのセルは、貼り付けの書式付きデータ(HTML)からURLを取り出す。シートを公開しなくてよい
+const ATTACK_HEAD = ["ランク", "企業名", "アタック状況", "メモ", "公式問い合わせ窓口（URL）", "電話番号", "メールアドレス（法人窓口）", "窓口メモ・調査状況", "業種", "業界", "展示会", "直近開催回", "出展種別", "根拠URL", "注記"];
+function tableFromHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html"), trs = [...doc.querySelectorAll("table tr")];   // 解析だけ(スクリプトは動かない)
+  const cells = trs.map(tr => [...tr.children].filter(c => /^(TD|TH)$/.test(c.tagName)).map(td => {
+    const a = td.querySelector("a[href]"); let h = td.getAttribute("data-sheets-hyperlink") || (a && a.getAttribute("href")) || "";
+    if (!h) { const f = (td.getAttribute("data-sheets-formula") || "").match(/^=HYPERLINK\("([^"]+)"/i); if (f) h = f[1]; }
+    try { const u = new URL(h); if (/(^|\.)google\.[a-z.]+$/.test(u.hostname) && u.pathname === "/url") h = u.searchParams.get("q") || h; } catch (_) { h = ""; }
+    return { t: td.textContent.replace(/\u00a0/g, " ").trim(), h: /^https?:\/\//i.test(h) ? h : "" };
+  })).filter(r => r.some(c => c.t));
+  if (!cells.length) return null;
+  let head = cells[0].map(c => c.t), body = cells.slice(1);
+  if (!head.some(t => /^(企業名|会社名|社名|会社|企業)/.test(t))) {   // 見出しをコピーしていない: いつもの並びなら見出しを補う
+    if (!/^[SABCD]$/.test(head[0]) || cells[0].length < 5 || !cells.some(r => r[4] && r[4].h)) return { noHead: true };
+    head = ATTACK_HEAD.slice(0, cells[0].length); body = cells;
+  }
+  head = head.map((t, i) => t || "列" + (i + 1));
+  const rows = body.map(r => { const o = {}; head.forEach((k, i) => { const c = r[i] || { t: "", h: "" }; o[k] = c.h && !/^https?:/i.test(c.t) && (/URL|リンク|窓口|フォーム/i.test(k) || /^▶|開く$|こちら/.test(c.t)) ? c.h : c.t; }); return o; });
+  return { headers: head, rows };
+}
+// 送ってはいけない・送れない会社の理由(なければ空文字)
+function skipReason(r) {
+  const st = String(r["アタック状況"] || "").trim(), memo = String(r["メモ"] || ""), all = [memo, r["窓口メモ・調査状況"], r["注記"]].join(" ／ ").replace(/(営業|セールス)[^／。、]{0,8}お断り(の)?(記載|表記|注記|明記)?(は|が)?(なし|無し|ない|見当たら|確認できず|確認できな)/g, "");
+  if (/^対象外/.test(st) || /対象外[::]/.test(memo)) return "対象外";
+  if (/断り/.test(st) || /断りの連絡|\d断り|考えていない|無理とのこと/.test(memo)) return "断り";
+  if (/(営業|セールス|勧誘|売り込み)[^／。、]{0,12}(お断り|禁止|不可|ご遠慮)|企画・提案は想定外/.test(all)) return "営業お断り";
+  if (st && st !== "未連絡") return st + "済み";
+  if (/フォームなし(?!の)|直フォームなし|電話のみ|アクセス不可/.test(all)) return "フォームなし・要確認";
+  if (String(r["ランク"] || "").trim() === "D") return "Dランク";
+  return "";
+}
+// ---- 連絡済み・断りの会社を覚えておき、別のタブやCSVを読み込んだときも外す(タブごとに「アタック状況」が食い違っていて、二重に送ってしまうのを防ぐ)
+// 覚えるのは会社名と理由だけ。このブラウザの中だけに保存する
+function nameKey(s) {
+  let t = String(s || "").normalize("NFKC").replace(/㈱/g, "株式会社").replace(/\((株|有|同)\)/g, (_, k) => ({ 株: "株式会社", 有: "有限会社", 同: "合同会社" })[k]).replace(/\([^)]*\)/g, "");
+  const ty = (t.match(/株式会社|有限会社|合同会社/) || [""])[0]; t = t.replace(/株式会社|有限会社|合同会社/g, "").replace(/[\s・.,、。\-‐–—_\[\]&＆'’]/g, "").toLowerCase();
+  return { k: t, ty };
+}
+let KNOWN = {};
+function knownAdd(name, why) {
+  const { k, ty } = nameKey(name); if (k.length < 2 || !why) return; const a = Object.prototype.hasOwnProperty.call(KNOWN, k) ? KNOWN[k] : (KNOWN[k] = []), o = a.find(x => x[0] === ty);
+  if (o) o[1] = why; else a.push([ty, why]);
+}
+function knownWhy(name) {   // 株式会社と有限会社のように種類が違えば別の会社とみなす。片方に種類が書かれていなければ同じとみなす
+  const { k, ty } = nameKey(name), a = k.length >= 2 && Object.prototype.hasOwnProperty.call(KNOWN, k) ? KNOWN[k] : []; const o = a.find(x => x[0] === ty) || a.find(x => !x[0] || !ty); return o ? o[1] : "";
+}
+function knownDrop(name) { const { k, ty } = nameKey(name); if (Object.prototype.hasOwnProperty.call(KNOWN, k)) { KNOWN[k] = KNOWN[k].filter(x => x[0] !== ty); if (!KNOWN[k].length) delete KNOWN[k]; } }
+// 展示会の列から「きっかけ」を作る(公開されている出展情報だけ)。古い回・未確認のものは作らない
+function noteFromExpo(r) {
+  const ex = String(r["展示会"] || "").replace(/\s+/g, " ").trim(), kai = String(r["直近開催回"] || "").trim(), kind = String(r["出展種別"] || "");
+  if (!ex || /未確認/.test(String(r["注記"] || "")) || /オンラインストア/.test(kind)) return "";
+  const ys = ((ex + " " + kai).match(/20\d\d/g) || []).map(Number), y = ys.length ? Math.max(...ys) : 0; if (y && y < new Date().getFullYear() - 1) return "";
+  const ym = kai.match(/20\d\d年\d{1,2}月|20\d\d\/\d{1,2}\/\d{1,2}/), when = ym ? ym[0] : y && ex.indexOf(String(y)) < 0 ? y + "年" : "";
+  return (ex + (when ? "(" + when + ")" : "") + (/主催/.test(kind) ? "を主催" : /パートナー|スポンサー|協賛/.test(kind) ? "のパートナー" : /共同出展/.test(kind) ? "に共同出展" : "に出展")).slice(0, 100);
+}
+// 企業アタックリストの形なら: 除外する会社に印を付け、「きっかけ」を補い、使わない個人・連絡先の列(電話・メールなど)は保存しない
+function adaptAttack(headers, rows) {
+  if (!headers.includes("企業名") || !headers.includes("アタック状況")) return { headers, rows, skip: null };
+  const skip = rows.map(skipReason), main = rows.filter(r => /^\d+回目|断り/.test(String(r["アタック状況"] || "").trim())).length, addNote = !NOTE_COLS.some(k => headers.includes(k)) && headers.includes("展示会");
+  const keep = headers.filter(h => !/^(電話番号|メールアドレス|窓口メモ|根拠URL|注記|列 ?\d+|Column \d+)/.test(h));
+  const out = rows.map(r => { const o = {}; keep.forEach(k => { o[k] = r[k] || ""; }); if (addNote) o["きっかけ"] = noteFromExpo(r); return o; });
+  return { headers: addNote ? keep.concat("きっかけ") : keep, rows: out, skip, main };
+}
 function setLeadsFromText(text) {
   const { headers, rows } = FC.parseCsv(/\t/.test(text.split("\n")[0]) ? tsvToCsv(text) : text);
-  if (!rows.length) { say("listMsg", "行がありません", "err"); return false; }
-  LEADS = { headers, rows, ccol: "", ucol: "" };
+  return setLeads(headers, rows);
+}
+function setLeads(headers0, rows0) {
+  if (!rows0.length) { say("listMsg", "行がありません", "err"); return false; }
+  const ad = adaptAttack(headers0, rows0), { headers, rows } = ad; let skip = ad.skip, cross = 0;
+  const cc = FC.pickCol(headers, FC.COMPANY_COLS);
+  if (cc) {
+    rows.forEach((r, n) => { if (skip && skip[n] && !/要確認/.test(skip[n])) knownAdd(r[cc], skip[n]); });
+    // アタック状況をきちんと付けているタブ(1割以上が連絡済み)で「未連絡」なら、前に覚えた内容より正しいとみなす。このツールで送った記録だけは残す
+    if (skip && ad.main >= 5 && ad.main * 10 >= rows.length) rows.forEach((r, n) => { if (!skip[n] && !/^送信済み/.test(knownWhy(r[cc]))) knownDrop(r[cc]); });
+    // ほかのタブで連絡済み・断りになっている会社
+    const more = rows.map((r, n) => (skip && skip[n]) || knownWhy(r[cc]));
+    if (more.some((w, n) => w && !(skip && skip[n]))) { cross = more.filter((w, n) => w && !(skip && skip[n])).length; skip = more; }
+    LS.set("ff_known", KNOWN);
+  }
+  LEADS = { headers, rows, ccol: "", ucol: "", skip };
+  $("fEx").value = ""; $("fRk").value = "";
   fillColSelects(FC.pickCol(headers, FC.COMPANY_COLS), FC.pickCol(headers, FC.URL_COLS));
   LS.set("ff_leads", LEADS); selectDefault("unproc"); renderCtl();
   const n = rows.filter((_, i) => rowInfo(i).url).length;
+  if (!n && LEADS.ucol && rows.some(r => /開く|▶/.test(r[LEADS.ucol] || ""))) { say("listMsg", "「▶ 問い合わせを開く」の中のURLが入っていません(CSVではリンクが消えます)。スプレッドシートの表を選んでコピーし、下の欄にそのまま貼り付けてください", "err"); return false; }
+  if (skip) {
+    const c = {}; skip.forEach(w => { if (w) c[w] = (c[w] || 0) + 1; });
+    say("listMsg", `${rows.length}社を読み込みました。送る候補: ${SEL.size}社` + (Object.keys(c).length ? " / 自動で外した会社: " + Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + " " + v).join("、") : "") + (cross ? ` / このうち ${cross}社は、前に読み込んだリストか、このツールの送信記録で連絡済みなどになっている会社です` : ""), "good");
+    return true;
+  }
   say("listMsg", `${rows.length}行を読み込みました(URLが入っている行: ${n}件)` + (LEADS.ucol ? "" : "。URL列を選んでください"), LEADS.ucol ? "good" : "err");
   return true;
 }
@@ -895,6 +1000,7 @@ const GEMINI_TEST = async function (k, ms) {
 };
 async function init() {
   loadSettings(); RESULTS = LS.get("ff_results", []); rebuildResMap();
+  { const k = LS.get("ff_known", null); KNOWN = k && typeof k === "object" && !Array.isArray(k) ? k : {}; if (!k) RESULTS.forEach(r => { if (r.status === "done" && r.company) knownAdd(r.company, "送信済み(" + String(r.timestamp || "").slice(5, 10).replace(/^0?(\d+)-0?(\d+)$/, "$1/$2") + ")"); }); }
   TEAM = window.__TEAM || [];
   BM_MIN = window.__BM_MIN || "";
   $("senderGrid").innerHTML = SENDER_FIELDS.map(([k, l]) => `<label>${l}<input data-k="${k}"></label>`).join("");
@@ -967,7 +1073,7 @@ async function init() {
   $("wipeBtn").onclick = () => {
     const b = $("wipeBtn");
     if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "本当に消す(もう一度押す)"; setTimeout(() => { delete b.dataset.armed; b.textContent = "このブラウザに保存したデータをすべて消す(設定・キー・リスト・結果)"; }, 5000); return; }
-    try { ["ff_settings", "ff_leads", "ff_results"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
+    try { ["ff_settings", "ff_leads", "ff_results", "ff_known"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
     if (EXT) extPost({ k: "wipe" });   // Chrome拡張が覚えたことも消す
     setTimeout(() => location.reload(), EXT ? 300 : 0);
   };
@@ -984,6 +1090,14 @@ async function init() {
     }
   };
   $("loadBtn").onclick = loadList;
+  $("paste").addEventListener("paste", ev => {   // 表をコピーして貼ったとき: リンクのURLも取り込んで、そのまま読み込む
+    const html = ev.clipboardData && ev.clipboardData.getData("text/html"); if (!html || !/<table/i.test(html)) return;
+    let t = null; try { t = tableFromHtml(html); } catch (_) { t = null; } if (!t) return;
+    ev.preventDefault();
+    if (t.noHead) return say("listMsg", "見出しの行(企業名・URLなど)も一緒にコピーして貼ってください", "err");
+    $("paste").value = ""; setLeads(t.headers, t.rows);
+  });
+  $("fEx").onchange = $("fRk").onchange = () => selectDefault("unproc"); $("fCand").onchange = () => renderTable();
   $("selUnproc").onclick = () => selectDefault("unproc"); $("selAll").onclick = () => selectDefault("all"); $("selNone").onclick = () => { SEL = new Set(); renderTable(); };
   const colChange = () => { LEADS.ccol = $("ccol").value; LEADS.ucol = $("ucol").value; LS.set("ff_leads", LEADS); selectDefault("unproc"); };
   $("ccol").onchange = colChange; $("ucol").onchange = colChange;

@@ -128,7 +128,7 @@
 
 <section class="card">
   <h2><span class="step">3</span>営業リストを読み込む</h2>
-  <p class="hint">CSVファイルを選ぶか、スプレッドシートの内容(コピーしたもの)を貼り付けます。Googleスプレッドシートは「ファイル → ダウンロード → CSV」が確実です。</p>
+  <p class="hint"><b>企業アタックリスト</b>は、スプレッドシートの表を見出しごと選んでコピーし、下の欄に貼るだけです(「▶ 問い合わせを開く」の中のURLも入ります。シートの公開は不要)。連絡済み・断り・営業お断りの会社は自動で外します。CSVファイルも選べます。</p>
   <div class="grid" style="grid-template-columns:1fr 1fr">
     <label>CSVファイル<input type="file" id="csvFile" accept=".csv,.tsv,.txt"></label>
     <label>またはスプレッドシートのURL(リンク共有されたもの・取得できない場合あり)<input id="source" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
@@ -141,6 +141,7 @@
       <label>会社名の列<select id="ccol"></select></label><label>問い合わせURLの列<select id="ucol"></select></label>
     </div>
     <div class="row" style="margin-top:10px"><button class="sm" id="selUnproc">未処理のみ選択</button><button class="sm" id="selAll">すべて選択</button><button class="sm" id="selNone">解除</button><span class="msg" id="selCount" style="margin:0"></span></div>
+    <div class="row" id="flt" hidden style="margin-top:8px"><select id="fEx" style="width:auto;max-width:320px"></select><select id="fRk" style="width:auto"></select><label class="check" style="margin:0"><input type="checkbox" id="fCand" checked> 外した会社は表示しない</label></div>
     <div class="tbl" id="tbl"></div>
   </div>
 </section>
