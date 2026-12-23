@@ -64,4 +64,26 @@ x = await run([good], { types: my("〔事例〕などを手がけております
 { const off = Object.assign({}, good, { intro: T1.replace("を拝見し、", "でしたら、") + "泡が立ちのぼる展示といった施策ができます。" });
   x = await run([off, good]); ok(x.r.intro.startsWith(T1) && /偉そう/.test(x.prompts[1]), "例文より偉そうな口調なら作り直させる"); }
 x = await run([good], { examples: [{ x: "〇〇を拝見し、こんな場面が浮かびました。横7mのLEDをお手伝いしました。", k: types[0].n }, { x: "別の種類で直した文です。使われないはず。", k: types[3].n }] }); ok(x.prompts[0].includes("こんな場面が浮かびました") && !/使われないはず|横7m/.test(x.prompts[0]), "手直しのお手本は、同じ種類だけ・事例の文を除いて使う");
+// ---- 実際に「意味がわからない」と言われた例(農業のカーボンクレジットの会社 × 5面LEDの事例)
+{
+  const F = { company: "株式会社フェイガー", title: "株式会社フェイガー", text: "農業由来のカーボンクレジットの生成・販売", facts: ["「エコプロ EARTH」に出展します"], type: 0 };
+  const EX = "貴社の〇〇へのご出展を拝見させていただき、弊社が〇〇で手がけた〇〇の演出を活かし、〇〇できる施策をご提案できないかと思い連絡しました。", H = "貴社の「エコプロ EARTH」へのご出展を拝見させていただき、弊社が〔事例〕で手がけた";
+  const base = { type: 0, fact: "「エコプロ EARTH」に出展", kind: "expo", look: "一面の田んぼ", case: 0 }, T = my(EX);
+  const g = Object.assign({}, base, { intro: H + "演出を活かし、来場された方が一面の田んぼの真ん中に立っているような景色に囲まれて、稲が育っていく様子を眺められるブースをご提案できないかと思い連絡しました。" });
+  const w = Object.assign({}, base, { intro: H + "没入型ブースの演出を活かし、来場者が農業由来のカーボンクレジットの取り組みを体験できる施策をご提案できないかと思い連絡しました。" });
+  x = await run([w, g], Object.assign({ types: T }, F)); ok(x.r.intro.includes("一面の田んぼ") && /何が見えるのか分かりません/.test(x.prompts[1]), "「カーボンクレジットの取り組みを体験できる」は書き直させる");
+  x = await run([w, w, w], Object.assign({ types: T }, F)); ok(x.r.intro === "" && x.r.rejected, "直らなければ使わない");
+  x = await run([Object.assign({}, g, { intro: g.intro.replace("演出を活かし", "5面LEDの演出を活かし") }), g], Object.assign({ types: T }, F)); ok(/機材の説明\(LED|機材の説明\(5面/.test(x.prompts[1] || "") || /無い数字/.test(x.prompts[1] || ""), "例文に無い機材の説明は書き直させる");
+  x = await run([g], Object.assign({ types: T }, F)); console.log("    " + x.r.seg.map(q => "[" + q[0] + "]" + q[1]).join(" "));
+  ok(x.r.seg.some(q => q[0] === "c" && q[1].includes("弊社が東京ゲームショウ2026のセガ/アトラス様ブース")) && x.r.seg[0][0] === "f", "「弊社が〇〇で」と書いた例文でも、事例は登録名の差し込み(青)になる");
+  ok(x.checks[0].includes("その景色の中に立っているように見せる") && x.prompts[0].includes("目に見える物や景色に言い換える"), "事例の見せ方と合っているかも見直す");
+  const LIT = "貴社の〇〇を拝見し、弊社が東京ゲームショウ2026のセガ/アトラスブースで手がけた演出を活かし、〇〇できるブースをご提案できないかと思い連絡しました。";
+  x = await run([Object.assign({}, g, { case: 3 })], Object.assign({ types: my(LIT) }, F)); ok(x.r.intro.includes("弊社が東京ゲームショウ2026のセガ/アトラス様ブースで手がけた") && !x.r.intro.includes("阪急"), "例文に事例の名前を書いていれば、その事例のまま変えない");
+  const odd = async (outs, odds) => { const ps = []; let i = 0, j = 0; const r = await A.intro(async p => { if (/校閲/.test(p)) return { ng: [], odd: odds[Math.min(j++, odds.length - 1)] }; ps.push(p); return Object.assign({}, outs[Math.min(i++, outs.length - 1)]); }, Object.assign({}, b, { types: T }, F)); return { r, ps }; };
+  x = await odd([g], ["何が見えるか分からない", ""]); ok(x.r.intro && /つじつまが合いません/.test(x.ps[1]), "見直しで「つじつまが合わない」なら書き直す");
+  x = await odd([g], ["映像では見せられない"]); ok(x.r.intro === "" && /つじつま/.test(x.r.rejected), "直らなければ使わず、理由を出す");
+  x = await odd([g], ["問題なし"]); ok(x.r.intro !== "" && x.ps.length === 1, "「問題なし」は問題にしない");
+  const all = types.find(q => q.n === "会社全般"); x = await run([Object.assign({}, g, { intro: "貴社の「エコプロ EARTH」へのご出展を拝見させていただき、弊社が〔事例〕で手がけた演出を活かして、来場された方が一面の田んぼの真ん中に立っているような景色に囲まれ、稲が育っていく様子を間近に眺められるブースをご提案できないかと思い、ご連絡いたしました。" })], Object.assign({ types: [all] }, F)); ok(x.prompts.length === 1 && x.r.intro.includes("田んぼ"), "共通の「会社全般」: " + x.r.intro);
+  console.log("    " + x.r.seg.map(q => "[" + q[0] + "]" + q[1]).join(" "));
+}
 process.exit(bad ? 1 : 0);

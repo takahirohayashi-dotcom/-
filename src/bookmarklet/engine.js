@@ -35,11 +35,11 @@ function readLead() {
 
 // 一文の根拠(どこが事実で、どこがAIの想像か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
 var evid = null;
-var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIの想像・感想"], c: ["#dbeafe", "登録した事例"] };
+var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIが考えた案・感想"], c: ["#dbeafe", "登録した事例"] };
 function evBlock() {
   var b = D.createElement("div"); b.style.cssText = "margin:8px 0 2px;padding:8px 10px;background:#fff;border:1px solid #d0d5dd;border-radius:8px;font-size:12.5px;line-height:1.75";
   function row(t, css) { var e = D.createElement("div"); e.textContent = t; if (css) e.style.cssText = css; b.appendChild(e); return e; }
-  row("入れた一文の根拠", "font-weight:600");
+  row(evid.out ? "この一文の根拠(まだ本文に入っていません)" : "入れた一文の根拠", "font-weight:600");
   var p = row(""); evid.seg.forEach(function (x) { var s = D.createElement("span"); s.textContent = x[1]; s.style.cssText = "background:" + (SEG[x[0]] || SEG.g)[0] + ";border-radius:3px;padding:1px 2px"; p.appendChild(s); });
   var lg = row("", "margin-top:4px;font-size:11.5px"); ["f", "g", "c"].forEach(function (k) { if (!evid.seg.some(function (x) { return x[0] === k; })) return; var s = D.createElement("span"); s.textContent = SEG[k][1]; s.style.cssText = "background:" + SEG[k][0] + ";border-radius:3px;padding:1px 5px;margin-right:5px"; lg.appendChild(s); });
   if (evid.line || evid.fact) row("元の文章: 「" + (evid.line || evid.fact) + "」", "margin-top:4px");
@@ -553,7 +553,8 @@ function reconcile(oldPlan, newPlan) {
     if (a.op !== "fill") { if (oldV[a.idx] == null) changed.push(a); return; }
     if (oldV[a.idx] == null) { if (!el.value) changed.push(a); return; }   // 新しく分かった欄(空のときだけ入れる)
     if (oldV[a.idx] === a.value) return;
-    if (String(el.value) !== String(oldV[a.idx])) { edited = true; return; }
+    // 値が変わっていても、人が触っていない本文なら、サイト側の整形とみなして入れ直す(「書き換えられた」と誤解しない)
+    if (String(el.value) !== String(oldV[a.idx]) && String(el.value) !== String(autoV[a.idx]) && el.tagName !== "TEXTAREA") { edited = true; return; }
     changed.push(a);
   });
   // 前は入れたが、新しい計画では入れない欄(例: 別の欄が本文だと分かった)は、人が触っていなければ空に戻す
@@ -927,19 +928,33 @@ if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空
     if (nPick) { aiNotes.push("AIが必須の選択項目を" + nPick + "件選びました(内容を確認してください)"); plan.unfilled = plan.unfilled.filter(function (u) { return !/^(select|radio):/.test(u); }); }
   }
 }
+// 人が直した本文や、前に入れてあった本文にも、もとの {ai_intro} の場所に一文だけを差し込む(ほかの文章は変えない)
+function placeIntro(text) {
+  var MK = "\u0001", blank = best.fields.map(function (f) { return f.type === "textarea" ? Object.assign({}, f, { value: "" }) : f; });
+  var pm = FC.planFill(blank, makeValues(MK), PCFG, aiKinds).actions.filter(function (a) { return a.op === "fill" && String(a.value).indexOf(MK) >= 0; })[0], el = pm && affEl(pm.idx); if (!el || !el.value) return false;
+  var p = String(pm.value).split(MK), cur = String(el.value), pre = (p[0].trim().split("\n").pop() || "").slice(-30), post = (p[1].trim().split("\n")[0] || "").slice(0, 30);
+  var a = pre ? cur.indexOf(pre) : 0; if (a < 0) return false; a += pre.length; var z = post ? cur.indexOf(post, a) : cur.length; if (z < 0 || cur.slice(a, z).trim()) return false;
+  applyActions(best.doc, [{ idx: pm.idx, op: "fill", value: cur.slice(0, a) + (p[0].match(/\s*$/)[0] || "") + text + (p[1].match(/^\s*/)[0] || "") + cur.slice(z) }]);
+  return introIn(text);
+}
+function introIn(text) { var t = String(text).replace(/\s+/g, ""); return !!t && best.fields.some(function (f) { var el = affEl(f.idx); return el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && String(el.value || "").replace(/\s+/g, "").indexOf(t) >= 0; }); }
 // ③ 書き出し文を調べて、本文(と件名)に入れ直す。人がすでに本文を書き換えていたら上書きしない
 if (introPending) {
-  var rI = await researchIntro(company);
+  var rI = await researchIntro(company), nIntro = aiNotes.length;
   if (rI.intro && rI.ev) evid = rI.ev;
   if (rI.intro && rI.cs) { introText = rI.intro; aiNotes.push((rI.web ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(" + rI.cs + ")。" + (rI.web ? "内容が正しいか必ず確認してください" : "下の色分けで確認してください")); }
   else if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
   else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
   else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + (AI.types ? "で、一文に使える出展・イベント・商品が見つかりませんでした" : "で、書き出し文に使える具体的な取り組みが見つかりませんでした") + (rI.rej ? "(AIの案は「" + rI.rej + "」のため使いませんでした)" : "") + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  if (!rI.intro) nIntro = -1;
   if (rI.intro) { introFact = rI.fact || ""; introType = rI.tn || ""; } else if (TYPE_IX >= 0) introType = AI.types[TYPE_IX].n;
   if (introText) {
     var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, PCFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;
     plan = plan3; snapAuto();
-    if (edited) aiNotes.push("本文が書き換えられていたため、書き出し文は入れませんでした(入れる場合は次の文を使ってください:「" + introText + "」)");
+    if (!introIn(introText)) {   // 本当に入ったかを、フォームの中身で確かめる
+      var put = false; try { put = placeIntro(introText); } catch (e) { put = false; }
+      if (!put) { if (evid) evid.out = 1; if (nIntro >= 0) aiNotes.splice(nIntro, 1); aiNotes.push("⚠ 一文は作りましたが、本文に入っていません(" + (edited ? "本文が直されていて、入れる場所が分からないため" : "本文の欄に、すでに文章が入っているため") + ")。使う場合は、次の文を本文に貼ってください:「" + introText + "」"); }
+    }
     values = values3;
   }
 }

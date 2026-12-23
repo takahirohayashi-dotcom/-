@@ -400,6 +400,19 @@ const usesCase = (ex, cases) => /お手伝い|手がけ|手掛け|事例|実績|
 // 例文を「AIが書く部分」と「自社の事例の文」に分ける。事例の文はAIに書かせず、登録した事例の名前を 〔事例〕 に差し込むだけにする(事例の説明や成果を作り話しないように)
 //   none: 事例に触れない / fixed: 事例だけの文がある(プログラムが付ける) / token: 1文の中に〔事例〕がある(AIは〔事例〕のまま書き、あとで差し込む) / free: 事例の名前を例文に直接書いた古い形
 const SLOT = "〔事例〕", sents = x => String(x || "").match(/[^。！？!?]+[。！？!?]?/g) || [];
+// 1文の中に事例の名前(または「弊社が〇〇で」)が直接書かれた例文は、その部分を 〔事例〕 に置き換えて扱う。名前が書いてあれば、その事例から変えない(前後の説明と食い違わないように)
+function slotize(ex, cases) {
+  const ch = [], pos = []; [...ex].reduce((p, c) => { const n = nfk(c); [...n].forEach(x => { ch.push(x); pos.push([p, p + c.length]); }); return p + c.length; }, 0);
+  const flat = ch.join(""); let best = null;
+  cases.forEach((c, i) => {
+    const n = nfk(caseName(c)), key = nfk(caseKey(c)); let a = -1, z = -1, hit = 0;
+    for (let k = 0; k + 4 <= n.length; k++) { const w = n.slice(k, k + 4), at = flat.indexOf(w, a < 0 ? 0 : a); if (at < 0 || (a >= 0 && at > a + n.length + 8)) continue; if (key.indexOf(w) >= 0) hit++; if (a < 0) a = at; z = Math.max(z, at + 4); }
+    if (hit >= 1 && (!best || hit > best.hit)) best = { i, a, z, hit };
+  });
+  if (best) { let e = pos[best.z - 1][1]; const m = ex.slice(e).match(/^(?:様|の|ブース|フォトブース|ポップアップ|イベント|空間|展示|[」』])+(?=[^の]|$)/); if (m) e += m[0].replace(/の$/, "").length; return { ex: ex.slice(0, pos[best.a][0]) + SLOT + ex.slice(e), lock: best.i }; }
+  const b = ex.match(/(?:弊社|当社)(?:では|が|の|で|は|に)?、?([〇○◯]{2,})/); if (b) { const at = b.index + b[0].length - b[1].length; return { ex: ex.slice(0, at) + SLOT + ex.slice(at + b[1].length), lock: -1 }; }
+  return null;
+}
 function layout(ex, cases) {
   const ss = sents(ex), isC = x => x.indexOf(SLOT) >= 0 || usesCase(x, cases), cs = ss.filter(isC);
   if (!cs.length) return { mode: "none", ex };
@@ -409,6 +422,7 @@ function layout(ex, cases) {
     return { mode: fix ? "fixed" : "none", ex: ss.filter(x => !isC(x)).join(""), fix, at: ss.findIndex(isC) };
   }
   if (ex.indexOf(SLOT) >= 0) return cases.length ? { mode: "token", ex } : { mode: "none", ex: ss.filter(x => x.indexOf(SLOT) < 0).join("") || ex.split(SLOT).join("") };
+  const sl = cases.length ? slotize(ex, cases) : null; if (sl) return { mode: "token", ex: sl.ex, lock: sl.lock };
   return { mode: cases.length ? "free" : "none", ex };
 }
 async function proposal(call, b, cases0, types) {
@@ -429,17 +443,24 @@ async function proposal(call, b, cases0, types) {
     "やり方: " + (fixed < 0 ? "下の「種類」から、相手の会社にいちばん合うものを1つ選び(typeに番号)、" : "下の「種類」(typeは" + fixed + ")の") + "例文を相手の会社に当てはめて書き換える。\n" +
     "・例文の、文の組み立て・口調・長さ・結び方はそのまま残す。変えるのは、相手の会社の事実(出展・催し・商品・取り組み)と、そこから広げた想像だけ。\n" +
     "・「拝見し」までは事実だけを書く。資料にある催し名・商品名を表記どおりに使い、飾る言葉や説明(「人気の」「高精度な」など)を足さない。\n" +
-    "・例文に「こうなったら面白そう」という場面があれば、その事実にちなんだ場面に作り替える。来場者の目に何が見えるかを、話し言葉に近いやさしい言葉で1つだけ書く。想像だと分かる書き方(「〜があったら」「想像しておりました」)にし、貴社が実際にしていることのようには書かない。機材の名前や寸法は書かない。\n" +
+    "・例文に「こうなったら面白そう」という場面があれば、その事実にちなんだ場面に作り替える。想像や提案だと分かる書き方(例文と同じ「〜があったら」「ご提案できないかと」など)にし、貴社が実際にしていることのようには書かない。\n" +
+    "場面の作り方(必ずこの順に考える):\n" +
+    " 1. look: 貴社の題材を、目に見える物や景色に言い換える。カーボンクレジット・DX・保険・人材・システムのように目に見えないものは、それに関わる場所・物・人の様子にする(農業の脱炭素→一面の田んぼ、物流システム→夜の倉庫で荷物が流れていく様子、保険→ある家族の一日)。\n" +
+    " 2. case: 弊社の事例から、その景色を見せるのに合う「見せ方」のものを1つ選ぶ。\n" +
+    " 3. その見せ方で実際に見せられる場面だけを、来場者の目線で1つ書く。中学生が読んでも、何が見えるのか思い浮かぶ言葉にする。\n" +
+    " 悪い例: 「カーボンクレジットの取り組みを体験できる施策」(何が見えるのか分からない。取り組み・仕組み・サービス・価値は、そのままでは体験できない)\n" +
+    " 良い例: 「一面の田んぼの真ん中に立っているような景色に囲まれて、足もとの稲が育っていく様子を眺められる」\n" +
+    "・機材の名前や寸法(LED、センサー、5面、7mなど)は、例文に無ければ書かない。\n" +
     "・例文に出てくる会社名・催し・商品・場面は見本なので使わない。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
     "・弊社の事例・実績は書かない(あとから決まった文が自動で付く)。ただし例文に " + SLOT + " とあれば、その文字を " + SLOT + " のまま残す。\n" +
     "・例文より偉そうな言い方や、言い切り・自慢・指南に聞こえる言い方にしない。効果を約束しない。相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない。\n" +
     "・noteがあれば、それを最優先で使う。同じような事実なら新しいものを選ぶ。今日は" + today + "。終わった催しを「ご出展される」のようにこれからの予定として書かない。時期が分からなければ「〇〇へのご出展を拝見し」のように時期に触れない。\n" +
     "・fact には、使った事実を資料から一字一句そのまま抜き出す(5〜40字。言い換えない・つなげない)。種類に合う事実が資料に無ければ、ほかの具体的な事実(商品・サービスなど)を使う。それも無ければ、無理に書かず intro と fact を空文字、kind を none にする。\n" +
-    (needCase ? "・case には、相手にいちばん近い弊社の事例の番号を入れる(文には書かない)。\n" : "・case は -1。\n") +
+    (needCase ? "・case には、選んだ事例の番号を入れる。「：」の後ろは見せ方の説明で、文に写さない。\n" : "・case は -1。\n") +
     (angle ? "弊社が提案したいこと(参考): " + angle + "\n" : "") +
     "種類と例文:\n" + show.map(i => { const t = types[i], l = learned.filter(x => x.k === t.n).slice(0, 2).map(x => (lay[i].mode === "fixed" ? sents(x.x).filter(y => !/手がけ|手掛け|お手伝い|事例|実績/.test(y)).join("") : x.x)).filter(x => x.length >= 10); return "[type " + i + "] " + t.n + (t.w ? "(" + t.w + ")" : "") + "\n  例文: " + lay[i].ex + (l.length ? "\n  利用者が直した文(例文よりこちらの言い回しを優先。〇〇は伏せ字): " + l.join(" / ") : ""); }).join("\n") + "\n" +
-    (needCase ? "cases(弊社の事例。番号を選ぶためのもの):\n" + cases.map((c, i) => i + ": " + c).join("\n") + "\n" : "") + "資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
-  const schema = { type: "OBJECT", properties: { type: { type: "INTEGER" }, fact: { type: "STRING" }, kind: { type: "STRING", enum: ["expo", "event", "sponsor", "product", "none"] }, case: { type: "INTEGER" }, intro: { type: "STRING" } }, required: ["type", "fact", "kind", "case", "intro"] };
+    (needCase ? "cases(弊社の事例。「名前：見せ方」):\n" + cases.map((c, i) => i + ": " + c).join("\n") + "\n" : "") + "資料(data):\n<<<DATA\n" + JSON.stringify(data) + "\nDATA>>>";
+  const schema = { type: "OBJECT", properties: { type: { type: "INTEGER" }, fact: { type: "STRING" }, kind: { type: "STRING", enum: ["expo", "event", "sponsor", "product", "none"] }, look: { type: "STRING" }, case: { type: "INTEGER" }, intro: { type: "STRING" } }, required: ["type", "fact", "kind", "look", "case", "intro"] };
   let why = "", keep = null;
   for (let t = 0; t < 3; t++) {
     let o = await call(base + (why ? "\n前回の案は次の理由で使えませんでした。直して作り直してください: " + why : ""), schema);
@@ -447,6 +468,7 @@ async function proposal(call, b, cases0, types) {
     if (fixed >= 0) o.type = fixed;
     let L = lay[o.type], it = null; const max = L ? Math.min(400, Math.max(200, Math.round(L.ex.length * 1.5))) : 400;
     if (s.length > max) { const k = s.slice(0, max).lastIndexOf("。"); s = k >= max * 0.6 ? s.slice(0, k + 1) : s; }
+    if (L && L.lock >= 0) o.case = L.lock;
     if (L) it = findFact(o.fact, items);
     why = L ? badProposal(s, o, src, cases, angle, L, max, it) || badTime(s, it, d) : "typeの番号が正しくありません";
     // 口調が例文より偉そうなら、2回まで作り直させる。最後は中身が正しければ使う
@@ -455,7 +477,8 @@ async function proposal(call, b, cases0, types) {
     if (why && keep) { s = keep.s; o = keep.o; it = keep.it; L = lay[o.type]; keep = null; why = ""; }
     if (why) continue;
     // もう一度、別の目で見直す: 資料に無いのに、事実のように書いた所がないか
-    const v = await verify(call, s.split(SLOT).join("(弊社の事例)"), data);
+    const vc = L.mode === "none" ? "" : cases[o.case] || cases[0] || "", v = await verify(call, s.split(SLOT).join(caseName(vc)), data, vc);
+    if (v.odd) { why = "場面のつじつまが合いません(" + v.odd + ")。貴社の題材を目に見える景色に言い換え、事例の見せ方で見せられる場面に作り直す"; continue; }
     if (v.ng) { why = "資料に無いことを事実のように書いています(「" + v.ng + "」)。その部分をやめて、資料にあることだけを書く"; continue; }
     if (!/[。！!？?]$/.test(s)) s += "。";
     return Object.assign(assemble(s, o, L, cases), { kind: ["expo", "event", "sponsor", "product"].includes(o.kind) ? o.kind : "product", fact: clip(o.fact, 40), type: o.type, typeName: types[o.type].n, at: it.at, line: clip(it.raw, 160), checked: v.ok });
@@ -463,25 +486,34 @@ async function proposal(call, b, cases0, types) {
   return { intro: "", kind: "none", fact: "", rejected: clip(why, 120) };
 }
 // 見直し役: 文の中で、資料に無いのに貴社の事実として書かれている部分を探す(想像・感想は対象外)。失敗したら「見直していない」と分かるようにする
-async function verify(call, s, data) {
+async function verify(call, s, data, cs) {
   const p = "営業文の校閲をしてください。文(text)の中に、資料(data)に書かれていないのに、相手の会社(貴社)の事実として書かれている部分があれば、textからそのまま抜き出してngに入れてください(無ければ空の配列)。\n" + SAFETY + "\n" +
-    "・事実として調べるもの: 催しの名前・出展・協賛・商品名・商品の特徴・事業内容・実績・取り組み・時期。\n・対象にしないもの: 「〜があったら」「〜そうだな」「想像しておりました」などの想像、「惹かれ」などの感想、弊社についての文、挨拶。\n・表記の小さな違いや、ふつうの敬語の言い換えは問題にしない。\n" +
+    "・事実として調べるもの: 催しの名前・出展・協賛・商品名・商品の特徴・事業内容・実績・取り組み・時期。\n・対象にしないもの: 「〜があったら」「〜そうだな」「想像しておりました」「ご提案できないかと」などの想像や提案、「惹かれ」などの感想、弊社についての文、挨拶。\n・表記の小さな違いや、ふつうの敬語の言い換えは問題にしない。\n" +
+    "次に、想像や提案として書かれた場面を読んで、次のどれかに当てはまればoddに理由を30字以内で書いてください(問題なければ空文字)。\n" +
+    "・来場者の目に何が見えるのか思い浮かばない(「取り組みを体験できる」のように、目に見えないものをそのまま体験させている)\n・文の前と後ろがつながっていない\n" +
+    (cs ? "・弊社の事例の見せ方(「" + clip(cs, 140) + "」の「：」の後ろ)とまったく違うことをしようとしている、または事例の説明が間違っている\n" : "") +
+    "細かい好みは指摘しない。読んで場面が思い浮かぶなら空文字にする。\n" +
     "<<<DATA\n" + JSON.stringify({ text: s, data }) + "\nDATA>>>";
   try {
-    const r = await call(p, { type: "OBJECT", properties: { ng: { type: "ARRAY", items: { type: "STRING" } } }, required: ["ng"] });
-    if (!r || !Array.isArray(r.ng)) return { ok: false, ng: "" };
+    const r = await call(p, { type: "OBJECT", properties: { ng: { type: "ARRAY", items: { type: "STRING" } }, odd: { type: "STRING" } }, required: ["ng", "odd"] });
+    if (!r || !Array.isArray(r.ng)) return { ok: false, ng: "", odd: "" };
     const body = nfk(s), hit = r.ng.map(x => clip(x, 60)).filter(x => nfk(x).length >= 2 && body.indexOf(nfk(x)) >= 0);
-    return { ok: true, ng: hit[0] || "" };
-  } catch (e) { return { ok: false, ng: "" }; }
+    const odd = clip(r.odd, 60); return { ok: true, ng: hit[0] || "", odd: /^(なし|無し|特になし|問題なし|問題ありません|空文字)?。?$/.test(odd) ? "" : odd };
+  } catch (e) { return { ok: false, ng: "", odd: "" }; }
 }
 // 文を組み立てる。seg は色分け用: f=資料にある事実 / g=AIが書いた想像・感想 / c=登録した事例
 function assemble(s, o, L, cases) {
   const c = Number.isInteger(o.case) && cases[o.case] || cases[0] || "", name = clip(caseName(c), 60);
-  const m = s.match(/^[^。]*?拝見(?:しまして、?|しました。?|して、?|し、?|いたしまして、?|いたしました。?|いたし、?)/), seg = [];
+  const m = s.match(/^[^。]*?拝見(?:させていただ(?:きまして、?|きました。?|いて、?|き、?)|しまして、?|しました。?|して、?|し、?|いたしまして、?|いたしました。?|いたし、?)/), seg = [];
   const add = (k, x) => { if (!x) return; const l = seg[seg.length - 1]; if (l && l[0] === k && k !== "c") l[1] += x; else seg.push([k, x]); };
   const put = (k, x) => { if (k !== "g") return add(k, x); String(x || "").split(/([「『][^」』]{2,40}[」』])/).forEach((y, i) => add(i % 2 ? "f" : "g", y)); };   // 「」の名前は、資料にあると確認済み
   const parts = m ? [["f", m[0]], ["g", s.slice(m[0].length)]] : (() => { const f = clip(o.fact, 40), i = f ? s.indexOf(f) : -1; return i < 0 ? [["g", s]] : [["g", s.slice(0, i)], ["f", f], ["g", s.slice(i + f.length)]]; })();
-  parts.forEach(([k, x]) => x.split(SLOT).forEach((y, i) => { if (i) put("c", name); put(k, y); }));
+  if (L.mode === "token") {   // 〔事例〕の前後のうち、例文と同じ言葉(「弊社が」「で手がけた演出を活かして」など)も事例の色にする
+    const [ea, ez] = L.ex.split(SLOT), all = parts.map(x => x[1]).join(""), at = all.indexOf(SLOT); let a = at, z = at + SLOT.length, k = 0;
+    const own = ea.match(/(?:弊社|当社)[^、。]{0,6}$/); if (own && all.slice(0, at).endsWith(own[0])) a = at - own[0].length;
+    while (k < ez.length && z + k < all.length && ez[k] === all[z + k]) k++; const cp = ez.slice(0, k), cut = Math.max(cp.lastIndexOf("、"), cp.lastIndexOf("。")); if (cut >= 0) z += cut + 1;
+    let p = 0; parts.forEach(([kk, x]) => { const b = p, e = p + x.length; p = e; put(kk, all.slice(b, Math.min(e, Math.max(b, a)))); if (a >= b && a < e) seg.push(["c", all.slice(a, z).split(SLOT).join(name)]); put(kk, all.slice(Math.max(b, z), Math.max(e, Math.min(e, z)))); });
+  } else parts.forEach(([k, x]) => put(k, x));
   let used = L.mode === "token" || L.mode === "free" ? name : "";
   if (L.mode === "fixed") {
     const f = L.fix.split(SLOT).join(name); if (L.fix.indexOf(SLOT) >= 0) used = name;
@@ -555,6 +587,8 @@ function badProposal(s0, o, src, cases, angle, L, max, it) {
   if (ev.length) return "資料にも事例にも無い催しの名前(" + ev[0] + ")が入っています";
   const q = (s.match(/[「『][^」』]{2,40}[」』]/g) || []).map(x => x.slice(1, -1)).filter(x => ok.indexOf(nfk(x)) < 0); if (q.length) return "資料に無い名前(「" + q[0] + "」)が入っています";
   const seen = s.match(/^[^。]*?拝見/), un = seen ? unknownWord(seen[0], src + nfk(c)) : ""; if (un) return "「拝見し」までの事実の部分に、資料に無い言葉(" + un + ")が入っています";
+  const vg = s.match(/[^、。]{0,12}(?:取り組み|取組|活動|事業|サービス|技術|仕組み|システム|理念|価値|魅力|世界観|ソリューション|クレジット|課題|大切さ|重要性)(?:の[^、。]{1,8})?[をがに](?:[^、。]{0,6})(?:体験|体感|実感|触れ|味わ)/); if (vg && ex.indexOf(vg[0].slice(-8)) < 0) return "「" + vg[0] + "」では、来場者の目に何が見えるのか分かりません(目に見える物や景色に言い換える)";
+  const mc = (s.match(/LED|ＬＥＤ|センサー|筐体|プロジェクションマッピング|プロジェクター|[2-9２-９]面(?!積)/g) || []).filter(x => ex.indexOf(x) < 0 && src.indexOf(nfk(x)) < 0); if (mc.length) return "機材の説明(" + mc[0] + ")は書かない(何が見えるかだけを書く)";
   const claim = (s.match(/動員|達成|売上|受注|満足度|完売|増加/g) || []).filter(x => nfk(c).indexOf(x) < 0 && src.indexOf(x) < 0 && ex.indexOf(x) < 0); if (claim.length) return "事例に書かれていない成果(" + claim[0] + ")が入っています";
   return "";
 }
@@ -705,11 +739,11 @@ function readLead() {
 
 // 一文の根拠(どこが事実で、どこがAIの想像か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
 var evid = null;
-var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIの想像・感想"], c: ["#dbeafe", "登録した事例"] };
+var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIが考えた案・感想"], c: ["#dbeafe", "登録した事例"] };
 function evBlock() {
   var b = D.createElement("div"); b.style.cssText = "margin:8px 0 2px;padding:8px 10px;background:#fff;border:1px solid #d0d5dd;border-radius:8px;font-size:12.5px;line-height:1.75";
   function row(t, css) { var e = D.createElement("div"); e.textContent = t; if (css) e.style.cssText = css; b.appendChild(e); return e; }
-  row("入れた一文の根拠", "font-weight:600");
+  row(evid.out ? "この一文の根拠(まだ本文に入っていません)" : "入れた一文の根拠", "font-weight:600");
   var p = row(""); evid.seg.forEach(function (x) { var s = D.createElement("span"); s.textContent = x[1]; s.style.cssText = "background:" + (SEG[x[0]] || SEG.g)[0] + ";border-radius:3px;padding:1px 2px"; p.appendChild(s); });
   var lg = row("", "margin-top:4px;font-size:11.5px"); ["f", "g", "c"].forEach(function (k) { if (!evid.seg.some(function (x) { return x[0] === k; })) return; var s = D.createElement("span"); s.textContent = SEG[k][1]; s.style.cssText = "background:" + SEG[k][0] + ";border-radius:3px;padding:1px 5px;margin-right:5px"; lg.appendChild(s); });
   if (evid.line || evid.fact) row("元の文章: 「" + (evid.line || evid.fact) + "」", "margin-top:4px");
@@ -1223,7 +1257,8 @@ function reconcile(oldPlan, newPlan) {
     if (a.op !== "fill") { if (oldV[a.idx] == null) changed.push(a); return; }
     if (oldV[a.idx] == null) { if (!el.value) changed.push(a); return; }   // 新しく分かった欄(空のときだけ入れる)
     if (oldV[a.idx] === a.value) return;
-    if (String(el.value) !== String(oldV[a.idx])) { edited = true; return; }
+    // 値が変わっていても、人が触っていない本文なら、サイト側の整形とみなして入れ直す(「書き換えられた」と誤解しない)
+    if (String(el.value) !== String(oldV[a.idx]) && String(el.value) !== String(autoV[a.idx]) && el.tagName !== "TEXTAREA") { edited = true; return; }
     changed.push(a);
   });
   // 前は入れたが、新しい計画では入れない欄(例: 別の欄が本文だと分かった)は、人が触っていなければ空に戻す
@@ -1597,19 +1632,33 @@ if (AI && AI.classify) {   // 入力漏れチェック: 必須の選択肢が空
     if (nPick) { aiNotes.push("AIが必須の選択項目を" + nPick + "件選びました(内容を確認してください)"); plan.unfilled = plan.unfilled.filter(function (u) { return !/^(select|radio):/.test(u); }); }
   }
 }
+// 人が直した本文や、前に入れてあった本文にも、もとの {ai_intro} の場所に一文だけを差し込む(ほかの文章は変えない)
+function placeIntro(text) {
+  var MK = "\u0001", blank = best.fields.map(function (f) { return f.type === "textarea" ? Object.assign({}, f, { value: "" }) : f; });
+  var pm = FC.planFill(blank, makeValues(MK), PCFG, aiKinds).actions.filter(function (a) { return a.op === "fill" && String(a.value).indexOf(MK) >= 0; })[0], el = pm && affEl(pm.idx); if (!el || !el.value) return false;
+  var p = String(pm.value).split(MK), cur = String(el.value), pre = (p[0].trim().split("\n").pop() || "").slice(-30), post = (p[1].trim().split("\n")[0] || "").slice(0, 30);
+  var a = pre ? cur.indexOf(pre) : 0; if (a < 0) return false; a += pre.length; var z = post ? cur.indexOf(post, a) : cur.length; if (z < 0 || cur.slice(a, z).trim()) return false;
+  applyActions(best.doc, [{ idx: pm.idx, op: "fill", value: cur.slice(0, a) + (p[0].match(/\s*$/)[0] || "") + text + (p[1].match(/^\s*/)[0] || "") + cur.slice(z) }]);
+  return introIn(text);
+}
+function introIn(text) { var t = String(text).replace(/\s+/g, ""); return !!t && best.fields.some(function (f) { var el = affEl(f.idx); return el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && String(el.value || "").replace(/\s+/g, "").indexOf(t) >= 0; }); }
 // ③ 書き出し文を調べて、本文(と件名)に入れ直す。人がすでに本文を書き換えていたら上書きしない
 if (introPending) {
-  var rI = await researchIntro(company);
+  var rI = await researchIntro(company), nIntro = aiNotes.length;
   if (rI.intro && rI.ev) evid = rI.ev;
   if (rI.intro && rI.cs) { introText = rI.intro; aiNotes.push((rI.web ? "⚠ Web検索で見つけた情報をもとに、" : "") + "相手に合わせた一文を入れました(" + rI.cs + ")。" + (rI.web ? "内容が正しいか必ず確認してください" : "下の色分けで確認してください")); }
   else if (rI.intro && rI.web) { introText = rI.intro; aiNotes.push("⚠ 相手のサイトに無かったため、Web検索で見つけた協賛をもとに書き出し文を入れました(出典: " + rI.web + "/もとにした事実:「" + rI.fact + "」)。内容が正しいか必ず確認してください"); }
   else if (rI.intro) { introText = rI.intro; aiNotes.push("AIが相手の" + (rI.kind === "sponsor" ? "協賛・スポンサー活動" : rI.kind === "activity" ? "取り組み" : "事業") + "を調べて書き出し文を入れました(" + rI.pages + "ページを確認/もとにした事実:「" + rI.fact + "」)"); }
   else if (rI.ok) { introText = AI.introFallback || ""; aiNotes.push("相手のサイト(" + rI.pages + "ページ)" + (rI.webTried ? "とWeb検索" : "") + (AI.types ? "で、一文に使える出展・イベント・商品が見つかりませんでした" : "で、書き出し文に使える具体的な取り組みが見つかりませんでした") + (rI.rej ? "(AIの案は「" + rI.rej + "」のため使いませんでした)" : "") + (webFail ? "(" + webFail + ")" : "") + (introText ? "(用意した書き出し文を入れました)" : "({ai_intro} は空になります)")); }
+  if (!rI.intro) nIntro = -1;
   if (rI.intro) { introFact = rI.fact || ""; introType = rI.tn || ""; } else if (TYPE_IX >= 0) introType = AI.types[TYPE_IX].n;
   if (introText) {
     var values3 = makeValues(introText), plan3 = FC.planFill(best.fields, values3, PCFG, aiKinds), rc3 = reconcile(plan, plan3), edited = rc3.edited;
     plan = plan3; snapAuto();
-    if (edited) aiNotes.push("本文が書き換えられていたため、書き出し文は入れませんでした(入れる場合は次の文を使ってください:「" + introText + "」)");
+    if (!introIn(introText)) {   // 本当に入ったかを、フォームの中身で確かめる
+      var put = false; try { put = placeIntro(introText); } catch (e) { put = false; }
+      if (!put) { if (evid) evid.out = 1; if (nIntro >= 0) aiNotes.splice(nIntro, 1); aiNotes.push("⚠ 一文は作りましたが、本文に入っていません(" + (edited ? "本文が直されていて、入れる場所が分からないため" : "本文の欄に、すでに文章が入っているため") + ")。使う場合は、次の文を本文に貼ってください:「" + introText + "」"); }
+    }
     values = values3;
   }
 }
