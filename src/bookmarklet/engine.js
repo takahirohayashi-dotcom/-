@@ -729,17 +729,26 @@ function evidence(r, facts, cf, web) {
   return { seg: r.seg, fact: r.fact || "", line: line, url: url, from: from, checked: !!r.checked };
 }
 function tag(r) { return r.typeName ? "種類: " + r.typeName + (r.case ? "/使った事例: " + r.case : "") : ""; }
+// 本文の【主な実績】などにもう書いてある事例は、一文では使わない(同じ事例が2回並ぶのを防ぐ)。全部書いてあるときは、そのまま使う。本文はAIに送らず、ここだけで比べる
+function freshCases() {
+  var nz4 = function (x) { return String(x || "").normalize("NFKC").toLowerCase().replace(/[\s「」『』"'、。・,.()（）\/／×様のでを]/g, ""); }, msg = nz4(CFG.message), all = AI.cases || [];
+  var rest = all.filter(function (c) {
+    var n = nz4(String(c).split(/[：:]/)[0].replace(/体験型展示|体験イベント|自社企画|ポップアップ|フォトブース|ブース|イベント|映像空間|\d+周年/g, "|")), k;
+    for (k = 0; k + 4 <= n.length; k++) { var w = n.slice(k, k + 4); if (w.indexOf("|") < 0 && !/^\d/.test(w) && msg.indexOf(w) >= 0) return false; } return true;
+  });
+  return rest.length ? rest : all;
+}
 async function researchIntro(company) {
   toast(["相手の会社の取り組み(出展・イベント・協賛など)を調べています…"], "ok");
   var cf = await companyFacts(function (n) { toast(["相手の会社の取り組み(出展・イベント・協賛など)を調べています…(" + n + "ページ目まで)"], "ok"); });
-  var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: AI.cases || [], types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
+  var ir = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: cf.facts, angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: freshCases(), types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
   if (ir && ir.intro) return { intro: ir.intro, kind: ir.kind || "none", fact: ir.fact || "", cs: tag(ir), ev: evidence(ir, cf.facts, cf, ""), tn: ir.typeName || "", ok: true, pages: cf.pages };
   // 相手のサイトで見つからなかったら、「株式会社〇〇 協賛」のようにWeb検索で探す
   if (AI.web !== false && company) {
     toast(["相手のサイトで見つからなかったので、Web検索で出展・イベント・協賛などを探しています…"], "ok");
     var ws = await aiWebSearch(company);
     if (ws && ws.fact) {
-      var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: AI.cases || [], types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
+      var ir2 = await aiCall("/intro", { company: company, title: cf.title, text: cf.text, facts: [ws.fact], angle: AI.angle || "", examples: LRN ? LRN.intros : [], cases: freshCases(), types: AI.types || [], type: TYPE_IX, note: lead && lead.n || "" });
       if (ir2 && ir2.intro) return { intro: ir2.intro, kind: "sponsor", fact: ir2.fact || ws.fact, cs: tag(ir2), ev: evidence(ir2, [ws.fact], cf, ws.source || "出典不明"), tn: ir2.typeName || "", ok: true, pages: cf.pages, web: ws.source || "Web検索" };
     }
   }

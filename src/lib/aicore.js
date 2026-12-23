@@ -72,6 +72,8 @@ function layout(ex, cases) {
   const sl = cases.length ? slotize(ex, cases) : null; if (sl) return { mode: "token", ex: sl.ex, lock: sl.lock };
   return { mode: cases.length ? "free" : "none", ex };
 }
+// 例文が、具体的な場面(こんな景色があったら…)まで書く形か、用途まで(プロモーションなどでお力に…)の形か
+const isScene = ex => /があったら|景色|囲まれ|眺め|目の前|のぞき込|立って|降って|ような(?:場所|見せ方|ブース|展示)/.test(ex);
 async function proposal(call, b, cases0, types) {
   const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 30).map(x => clip(x, 160));
   const learned = (Array.isArray(b.examples) ? b.examples : []).slice(0, 8).map(x => (typeof x === "string" ? { x, k: "" } : { x: x && x.x, k: x && x.k })).map(x => ({ x: clip(x.x, 420), k: clip(x.k, 30) })).filter(x => x.x.length >= 10);
@@ -84,12 +86,16 @@ async function proposal(call, b, cases0, types) {
   const items = [["note", note], ["page", data.title], ["page", data.about]].concat(facts.map((x, i) => [i, x])).filter(x => x[1]).map(x => ({ at: x[0], raw: x[1], n: nfk(x[1]) }));
   const src = items.map(x => x.n).join(" "), angle = clip(b.angle, 80);
   const fixed = Number.isInteger(b.type) && types[b.type] ? b.type : -1;   // 種類の指定があればそれだけ。なければAIが相手に合わせて選ぶ
-  const show = types.map((t, i) => i).filter(i => fixed < 0 || i === fixed), needCase = show.some(i => lay[i].mode !== "none");
+  const show = types.map((t, i) => i).filter(i => fixed < 0 || i === fixed), sceneT = show.filter(i => isScene(lay[i].ex)), plainT = show.filter(i => !isScene(lay[i].ex)), needCase = show.some(i => lay[i].mode !== "none");
   const base = "問い合わせフォームから送る営業文の中に入れる、相手の会社だけに向けた文を日本語で作ってください。読んだ担当者が「自社のことを考えてくれている」と感じて、返事をしたくなることが目的です。\n" + SAFETY + "\n" +
     "いちばん大切なこと: 適当なことを書かない。貴社について書いてよい事実は、資料(data)にはっきり書かれていることだけ。推測・一般論・知っているつもりの知識で、貴社の事業・商品の特徴・実績・考え方を書かない。\n" +
     "やり方: " + (fixed < 0 ? "下の「種類」から、相手の会社にいちばん合うものを1つ選び(typeに番号)、" : "下の「種類」(typeは" + fixed + ")の") + "例文を相手の会社に当てはめて書き換える。\n" +
     "・例文の、文の組み立て・口調・長さ・結び方はそのまま残す。変えるのは、相手の会社の事実(出展・催し・商品・取り組み)と、そこから広げた想像だけ。\n" +
     "・「拝見し」までは事実だけを書く。資料にある催し名・商品名を表記どおりに使い、飾る言葉や説明(「人気の」「高精度な」など)を足さない。\n" +
+    (plainT.length ? (sceneT.length ? "【type " + plainT.join("・") + " のとき】\n" : "") +
+    "・例文と同じくらいの、おおまかな書き方にとどめる。「拝見し」のあとは、弊社がお手伝いできそうな用途(展示会ブースの演出、新商品のプロモーション、ポップアップイベント、店舗や館内の空間演出、集客イベントなど)を、貴社に合うものから1〜2つ挙げるだけにする。\n" +
+    "・演出の具体的な案・場面・来場者の体験の描写は書かない(決めつけた提案に見えるため)。「商品」「製品」「サービス」などの呼び方は、貴社に合うものにする。\n" : "") +
+    (sceneT.length ? (plainT.length ? "【type " + sceneT.join("・") + " のとき】\n" : "") +
     "・例文に「こうなったら面白そう」という場面があれば、その事実にちなんだ場面に作り替える。想像や提案だと分かる書き方(例文と同じ「〜があったら」「ご提案できないかと」など)にし、貴社が実際にしていることのようには書かない。\n" +
     "場面の作り方(必ずこの順に考える):\n" +
     " 1. look: 貴社の題材を、目に見える物や景色に言い換える。カーボンクレジット・DX・保険・人材・システムのように目に見えないものは、それに関わる場所・物・人の様子にする(農業の脱炭素→一面の田んぼ、物流システム→夜の倉庫で荷物が流れていく様子、保険→ある家族の一日)。\n" +
@@ -97,7 +103,7 @@ async function proposal(call, b, cases0, types) {
     " 3. その見せ方で実際に見せられる場面だけを、来場者の目線で1つ書く。中学生が読んでも、何が見えるのか思い浮かぶ言葉にする。\n" +
     " 悪い例: 「カーボンクレジットの取り組みを体験できる施策」(何が見えるのか分からない。取り組み・仕組み・サービス・価値は、そのままでは体験できない)\n" +
     " 良い例: 「一面の田んぼの真ん中に立っているような景色に囲まれて、足もとの稲が育っていく様子を眺められる」\n" +
-    "・機材の名前や寸法(LED、センサー、5面、7mなど)は、例文に無ければ書かない。\n" +
+    "・機材の名前や寸法(LED、センサー、5面、7mなど)は、例文に無ければ書かない。\n" : "") +
     "・例文に出てくる会社名・催し・商品・場面は見本なので使わない。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
     "・弊社の事例・実績は書かない(あとから決まった文が自動で付く)。ただし例文に " + SLOT + " とあれば、その文字を " + SLOT + " のまま残す。\n" +
     "・例文より偉そうな言い方や、言い切り・自慢・指南に聞こえる言い方にしない。効果を約束しない。相手の課題を決めつけない。褒めすぎない。挨拶・自己紹介・面談のお願いは書かない。\n" +
@@ -113,7 +119,7 @@ async function proposal(call, b, cases0, types) {
     let o = await call(base + (why ? "\n前回の案は次の理由で使えませんでした。直して作り直してください: " + why : ""), schema);
     let s = clip(o.intro, 600); if (!s && !keep) return { intro: "", kind: "none", fact: "" };
     if (fixed >= 0) o.type = fixed;
-    let L = lay[o.type], it = null; const max = L ? Math.min(400, Math.max(200, Math.round(L.ex.length * 1.5))) : 400;
+    let L = lay[o.type], it = null; const max = L ? Math.min(400, Math.max(isScene(L.ex) ? 200 : 130, Math.round(L.ex.length * 1.5))) : 400;
     if (s.length > max) { const k = s.slice(0, max).lastIndexOf("。"); s = k >= max * 0.6 ? s.slice(0, k + 1) : s; }
     if (L && L.lock >= 0) o.case = L.lock;
     if (L) it = findFact(o.fact, items);
@@ -124,7 +130,7 @@ async function proposal(call, b, cases0, types) {
     if (why && keep) { s = keep.s; o = keep.o; it = keep.it; L = lay[o.type]; keep = null; why = ""; }
     if (why) continue;
     // もう一度、別の目で見直す: 資料に無いのに、事実のように書いた所がないか
-    const vc = L.mode === "none" ? "" : cases[o.case] || cases[0] || "", v = await verify(call, s.split(SLOT).join(caseName(vc)), data, vc);
+    const vc = L.mode === "none" ? "" : cases[o.case] || cases[0] || "", v = await verify(call, s.split(SLOT).join(caseName(vc)), data, vc, isScene(L.ex));
     if (v.odd) { why = "場面のつじつまが合いません(" + v.odd + ")。貴社の題材を目に見える景色に言い換え、事例の見せ方で見せられる場面に作り直す"; continue; }
     if (v.ng) { why = "資料に無いことを事実のように書いています(「" + v.ng + "」)。その部分をやめて、資料にあることだけを書く"; continue; }
     if (!/[。！!？?]$/.test(s)) s += "。";
@@ -133,13 +139,14 @@ async function proposal(call, b, cases0, types) {
   return { intro: "", kind: "none", fact: "", rejected: clip(why, 120) };
 }
 // 見直し役: 文の中で、資料に無いのに貴社の事実として書かれている部分を探す(想像・感想は対象外)。失敗したら「見直していない」と分かるようにする
-async function verify(call, s, data, cs) {
+async function verify(call, s, data, cs, scene) {
   const p = "営業文の校閲をしてください。文(text)の中に、資料(data)に書かれていないのに、相手の会社(貴社)の事実として書かれている部分があれば、textからそのまま抜き出してngに入れてください(無ければ空の配列)。\n" + SAFETY + "\n" +
     "・事実として調べるもの: 催しの名前・出展・協賛・商品名・商品の特徴・事業内容・実績・取り組み・時期。\n・対象にしないもの: 「〜があったら」「〜そうだな」「想像しておりました」「ご提案できないかと」などの想像や提案、「惹かれ」などの感想、弊社についての文、挨拶。\n・表記の小さな違いや、ふつうの敬語の言い換えは問題にしない。\n" +
+    (!scene ? "次に、文の前と後ろのつながりがおかしい、または日本語として意味が通らない所があれば、oddに理由を30字以内で書いてください(問題なければ空文字)。細かい好みや、内容がおおまかなことは指摘しない。\n" :
     "次に、想像や提案として書かれた場面を読んで、次のどれかに当てはまればoddに理由を30字以内で書いてください(問題なければ空文字)。\n" +
     "・来場者の目に何が見えるのか思い浮かばない(「取り組みを体験できる」のように、目に見えないものをそのまま体験させている)\n・文の前と後ろがつながっていない\n" +
     (cs ? "・弊社の事例の見せ方(「" + clip(cs, 140) + "」の「：」の後ろ)とまったく違うことをしようとしている、または事例の説明が間違っている\n" : "") +
-    "細かい好みは指摘しない。読んで場面が思い浮かぶなら空文字にする。\n" +
+    "細かい好みは指摘しない。読んで場面が思い浮かぶなら空文字にする。\n") +
     "<<<DATA\n" + JSON.stringify({ text: s, data }) + "\nDATA>>>";
   try {
     const r = await call(p, { type: "OBJECT", properties: { ng: { type: "ARRAY", items: { type: "STRING" } }, odd: { type: "STRING" } }, required: ["ng", "odd"] });
@@ -234,7 +241,8 @@ function badProposal(s0, o, src, cases, angle, L, max, it) {
   if (ev.length) return "資料にも事例にも無い催しの名前(" + ev[0] + ")が入っています";
   const q = (s.match(/[「『][^」』]{2,40}[」』]/g) || []).map(x => x.slice(1, -1)).filter(x => ok.indexOf(nfk(x)) < 0); if (q.length) return "資料に無い名前(「" + q[0] + "」)が入っています";
   const seen = s.match(/^[^。]*?拝見/), un = seen ? unknownWord(seen[0], src + nfk(c)) : ""; if (un) return "「拝見し」までの事実の部分に、資料に無い言葉(" + un + ")が入っています";
-  const vg = s.match(/[^、。]{0,12}(?:取り組み|取組|活動|事業|サービス|技術|仕組み|システム|理念|価値|魅力|世界観|ソリューション|クレジット|課題|大切さ|重要性)(?:の[^、。]{1,8})?[をがに](?:[^、。]{0,6})(?:体験|体感|実感|触れ|味わ)/); if (vg && ex.indexOf(vg[0].slice(-8)) < 0) return "「" + vg[0] + "」では、来場者の目に何が見えるのか分かりません(目に見える物や景色に言い換える)";
+  const vg = s.match(/[^、。]{0,12}(?:取り組み|取組|活動|事業|サービス|技術|仕組み|システム|理念|価値|魅力|世界観|ソリューション|クレジット|課題|大切さ|重要性)(?:の[^、。]{1,8})?[をがに](?:[^、。]{0,6})(?:体験|体感|実感|触れ|味わ)/); if (!isScene(ex)) { const sc = s.match(/景色|囲まれ|眺め|目の前|足もと|のぞき込|包まれ|降って|浮かび上が|映像|があったら|立って/); if (sc && ex.indexOf(sc[0]) < 0) return "具体的すぎます(「" + sc[0] + "」)。演出の場面は書かず、例文と同じように用途(プロモーション、ブースの演出など)までにする"; }
+  if (vg && ex.indexOf(vg[0].slice(-8)) < 0) return "「" + vg[0] + "」では、来場者の目に何が見えるのか分かりません(" + (isScene(ex) ? "目に見える物や景色に言い換える" : "「〜のプロモーション」「〜のブースの演出」のような用途に言い換える") + ")";
   const mc = (s.match(/LED|ＬＥＤ|センサー|筐体|プロジェクションマッピング|プロジェクター|[2-9２-９]面(?!積)/g) || []).filter(x => ex.indexOf(x) < 0 && src.indexOf(nfk(x)) < 0); if (mc.length) return "機材の説明(" + mc[0] + ")は書かない(何が見えるかだけを書く)";
   const claim = (s.match(/動員|達成|売上|受注|満足度|完売|増加/g) || []).filter(x => nfk(c).indexOf(x) < 0 && src.indexOf(x) < 0 && ex.indexOf(x) < 0); if (claim.length) return "事例に書かれていない成果(" + claim[0] + ")が入っています";
   return "";
