@@ -19,8 +19,8 @@ function readLead() {
     if (lead.i && (!lead.e || typeof lead.i !== "string" || lead.i.length > 420 || /https?:|www\.|@|[<>{}]/.test(lead.i))) { delete lead.i; delete lead.f; delete lead.k; }
     if (lead.v) { try { var vu = new URL(String(lead.v)); lead.v = /^https?:$/.test(vu.protocol) ? vu.href.slice(0, 300) : ""; } catch (e) { lead.v = ""; } }
     if (lead.n) lead.n = String(lead.n).replace(/https?:\S*|[<>{}]/g, "").slice(0, 100);
-    if (lead.i && /^(?:[fgc]\d{1,3}){1,12}$/.test(String(lead.g || ""))) {   // 色分けの長さと出典。合計が文の長さと合うときだけ使う
-      var gp = 0, gs = String(lead.g).match(/[fgc]\d+/g).map(function (q) { var n = +q.slice(1), t = lead.i.slice(gp, gp + n); gp += n; return [q[0], t]; }), cl = function (v, n) { return String(v || "").replace(/[<>{}]|https?:/g, "").slice(0, n); }, lu = "";
+    if (lead.i && /^(?:[fgct]\d{1,3}){1,12}$/.test(String(lead.g || ""))) {   // 色分けの長さと出典。合計が文の長さと合うときだけ使う
+      var gp = 0, gs = String(lead.g).match(/[fgct]\d+/g).map(function (q) { var n = +q.slice(1), t = lead.i.slice(gp, gp + n); gp += n; return [q[0], t]; }), cl = function (v, n) { return String(v || "").replace(/[<>{}]|https?:/g, "").slice(0, n); }, lu = "";
       try { var pu = new URL(String(lead.l || "")); if (/^https?:$/.test(pu.protocol)) lu = pu.href.slice(0, 300); } catch (e) { lu = ""; }
       if (gp === lead.i.length) lead.ev = { seg: gs, fact: cl(lead.f, 60), line: cl(lead.y, 120), url: lu, from: cl(lead.m, 60) || "相手のサイト", checked: String(lead.x) === "1" };
     }
@@ -35,13 +35,13 @@ function readLead() {
 
 // 一文の根拠(どこが事実で、どこがAIの提案か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
 var evid = null;
-var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIが考えた提案"], c: ["#dbeafe", "登録した事例"] };
+var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIが考えた提案"], c: ["#dbeafe", "登録した事例"], t: ["#e5e7eb", "例文の決まった文"] };
 function evBlock() {
   var b = D.createElement("div"); b.style.cssText = "margin:8px 0 2px;padding:8px 10px;background:#fff;border:1px solid #d0d5dd;border-radius:8px;font-size:12.5px;line-height:1.75";
   function row(t, css) { var e = D.createElement("div"); e.textContent = t; if (css) e.style.cssText = css; b.appendChild(e); return e; }
   row(evid.out ? "この一文の根拠(まだ本文に入っていません)" : "入れた一文の根拠", "font-weight:600");
   var p = row(""); evid.seg.forEach(function (x) { var s = D.createElement("span"); s.textContent = x[1]; s.style.cssText = "background:" + (SEG[x[0]] || SEG.g)[0] + ";border-radius:3px;padding:1px 2px"; p.appendChild(s); });
-  var lg = row("", "margin-top:4px;font-size:11.5px"); ["f", "g", "c"].forEach(function (k) { if (!evid.seg.some(function (x) { return x[0] === k; })) return; var s = D.createElement("span"); s.textContent = SEG[k][1]; s.style.cssText = "background:" + SEG[k][0] + ";border-radius:3px;padding:1px 5px;margin-right:5px"; lg.appendChild(s); });
+  var lg = row("", "margin-top:4px;font-size:11.5px"); ["f", "g", "c", "t"].forEach(function (k) { if (!evid.seg.some(function (x) { return x[0] === k; })) return; var s = D.createElement("span"); s.textContent = SEG[k][1]; s.style.cssText = "background:" + SEG[k][0] + ";border-radius:3px;padding:1px 5px;margin-right:5px"; lg.appendChild(s); });
   if (evid.line || evid.fact) row("元の文章: 「" + (evid.line || evid.fact) + "」", "margin-top:4px");
   var src = row("出典: "); if (/^https?:\/\//i.test(evid.url || "")) { var a = D.createElement("a"); a.href = evid.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = evid.from + "を開く"; a.style.cssText = "color:#2f5bea;text-decoration:underline"; src.appendChild(a); } else src.appendChild(D.createTextNode(evid.from));
   if (!evid.checked) row("⚠ AIの見直しができていません。事実の部分を必ず確認してください", "color:#b45309");
@@ -634,7 +634,7 @@ function fetchDoc(url) {
 }
 var SPONSOR_RE = /協賛|スポンサー|オフィシャル(サプライヤー|パートナー|スポンサー)|公式(スポンサー|パートナー|サポーター|サプライヤー)|パートナー(企業|契約)|サポーター企業|冠大会|冠スポンサー|タイアップ|コラボ|出展|後援|特別協力|ネーミングライツ|命名権/;
 // 提案の文に使う: 展示会への出展・ポップアップ・新商品のPRなど
-var EXPO_RE = /出展|展示会|見本市|ブース|ポップアップ|pop-?up|EXPO|体験(型|会|イベント)|発表会|新商品|新製品|新発売|期間限定|プロモーション/i;
+var EXPO_RE = /出展|展示会|見本市|ブース|ポップアップ|pop-?up|EXPO|体験(型|会|イベント)|発表会|新商品|新製品|新発売|期間限定|プロモーション|主催|自社イベント|感謝祭|内覧会|ファンミーティング|[」』].{0,12}開催|開催.{0,12}[「『]/i;
 var EXPO_URL_RE = /exhibition|expo|event|popup|pop-up|tenji|campaign|new-?product/i;
 var ACT_RE = /支援|応援|寄付|寄贈|参画|開催|大会|マラソン|フェス|祭り|まつり|イベント|キャンペーン|地域|社会貢献|SDGs|受賞|発売|リニューアル|オープン|スポーツ|チーム|選手/i;
 var LINK_RE = /news|topics|info|press|release|csr|csv|sustainab|sdgs|sponsor|kyosan|partner|activit|communit|event|social|contribution|sports|support|協賛|スポンサー|お知らせ|ニュース|プレス|社会貢献|地域|スポーツ|イベント|取り?組み|活動|サステナ|トピックス|新着|応援/i;

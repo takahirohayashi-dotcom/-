@@ -187,7 +187,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 function cleanEv(e) {
   if (!e || typeof e !== "object" || !Array.isArray(e.seg)) return null; const t = (v, n) => String(v || "").slice(0, n);
   let url = ""; try { const u = new URL(e.url); if (/^https?:$/.test(u.protocol)) url = u.href.slice(0, 1000); } catch (x) { url = ""; }
-  return { seg: e.seg.slice(0, 14).filter((x) => Array.isArray(x) && /^[fgc]$/.test(x[0])).map((x) => [x[0], t(x[1], 420)]), fact: t(e.fact, 60), line: t(e.line, 170), url, from: t(e.from, 80), checked: !!e.checked, out: !!e.out };
+  return { seg: e.seg.slice(0, 14).filter((x) => Array.isArray(x) && /^[fgct]$/.test(x[0])).map((x) => [x[0], t(x[1], 420)]), fact: t(e.fact, 60), line: t(e.line, 170), url, from: t(e.from, 80), checked: !!e.checked, out: !!e.out };
 }
 async function handle(m, sender) {
   const tab = sender.tab, fromPanel = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel.html"));   // 拡張の自分のページ(相手のページの中の仕組みからは名乗れない)

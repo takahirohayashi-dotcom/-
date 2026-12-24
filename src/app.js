@@ -33,8 +33,9 @@ function loadSettings() {
   SETTINGS = Object.assign({}, DEFAULT_SETTINGS, s); SETTINGS.sender = Object.assign({}, DEFAULT_SETTINGS.sender, s.sender || {});
   SETTINGS.subject = fixKeys(SETTINGS.subject); SETTINGS.message = fixKeys(SETTINGS.message);
   if (s.ai && Array.isArray(s.ai.types) && s.ai.types.length) {
-    const v = typesFresh(s.ai.types); if (JSON.stringify(v) !== JSON.stringify(s.ai.types)) { SETTINGS.ai = Object.assign({}, s.ai, { types: v }); LS.set("ff_settings", Object.assign({}, s, { ai: SETTINGS.ai })); }
+    const v = typesFresh(s.ai.types, LS.get("ff_typenames", TYPES0)); if (JSON.stringify(v) !== JSON.stringify(s.ai.types)) { SETTINGS.ai = Object.assign({}, s.ai, { types: v }); LS.set("ff_settings", Object.assign({}, s, { ai: SETTINGS.ai })); }
   }
+  LS.set("ff_typenames", [...new Set(LS.get("ff_typenames", TYPES0).concat((window.__TYPES || []).map(t => t.n)))].slice(0, 40));
 }
 function collectSettings() {
   const s = JSON.parse(JSON.stringify(SETTINGS));
@@ -91,10 +92,12 @@ function aiCases(ai) {
 const cleanType = t => ({ n: String(t && t.n || "").replace(/[<>{}]/g, "").trim().slice(0, 30), w: String(t && t.w || "").replace(/[<>{}]/g, "").trim().slice(0, 80), x: String(t && t.x || "").replace(/[<>{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 400) });
 function typeList(ai) { return (Array.isArray(ai.types) ? ai.types : window.__TYPES || []).map(cleanType).filter(t => t.n && t.x.length >= 15).slice(0, 10); }
 // 保存してある例文のうち、前の「会社共通の例文」のまま(手直しなし)のものは、今の共通の例文に置き換える。手直ししたものは触らない
-function typesFresh(list) {
+const TYPES0 = ["展示会に出展する会社", "ポップアップ・新商品PRをしている会社", "商業施設・店舗", "協賛・スポンサーをしている会社", "会社全般"];   // 最初に配った種類
+function typesFresh(list, known = TYPES0) {
   const team = (window.__TYPES || []).map(cleanType), old = window.__TYPES_OLD || [];
   const out = list.map(cleanType).map(q => { const t = team.find(y => y.n === q.n); return t && t.x !== q.x && old.includes(typeKey(q.x)) ? t : q; });
-  return JSON.stringify(out) === JSON.stringify(team) ? null : out;
+  team.forEach(t => { if (!known.includes(t.n) && !out.some(q => q.n === t.n) && out.length < 10) out.push(t); });   // あとから増えた共通の種類を足す(自分で消した種類は戻さない)
+  return out.length === team.length && team.every(t => out.some(q => JSON.stringify(q) === JSON.stringify(t))) ? null : out;
 }
 function aiTypes(ai) { const t = typeList(ai); return t.length ? t : undefined; }
 function typeKey(n) { let h = 5381; n = String(n || ""); for (let i = 0; i < n.length; i++) h = ((h << 5) + h + n.charCodeAt(i)) >>> 0; return h.toString(36); }   // engine.js と同じ計算
@@ -562,7 +565,7 @@ async function init() {
   $("wipeBtn").onclick = () => {
     const b = $("wipeBtn");
     if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "本当に消す(もう一度押す)"; setTimeout(() => { delete b.dataset.armed; b.textContent = "このブラウザに保存したデータをすべて消す(設定・キー・リスト・結果)"; }, 5000); return; }
-    try { ["ff_settings", "ff_leads", "ff_results", "ff_known", "ff_typeseen", "ff_bmver"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
+    try { ["ff_settings", "ff_leads", "ff_results", "ff_known", "ff_typeseen", "ff_typenames", "ff_bmver"].forEach(k => localStorage.removeItem(k)); } catch (_) { /* noop */ }
     if (EXT) extPost({ k: "wipe" });   // Chrome拡張が覚えたことも消す
     setTimeout(() => location.reload(), EXT ? 300 : 0);
   };

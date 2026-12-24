@@ -5,7 +5,7 @@ const send = (m) => chrome.runtime.sendMessage(m).catch(() => {});
 let WIN = null; chrome.windows.getCurrent().then((w) => { WIN = w.id; }).catch(() => {});
 
 // 入れた一文の根拠: 事実・AIの提案・登録した事例を色分けし、出典を開けるようにする
-const SEG = { f: "事実(出典あり)", g: "AIが考えた提案", c: "登録した事例" };
+const SEG = { f: "事実(出典あり)", g: "AIが考えた提案", c: "登録した事例", t: "例文の決まった文" };
 function evView(e) {
   const el = (tag, cls, txt) => { const x = document.createElement(tag); if (cls) x.className = cls; if (txt) x.textContent = txt; return x; };
   const b = el("div", "ev"); b.append(el("b", "", e.out ? "この一文の根拠(まだ本文に入っていません)" : "入れた一文の根拠"));
