@@ -90,7 +90,7 @@
     <p class="hint" style="margin:0 0 4px">種類ごとに例文を1つ登録すると、AIがその<b>書き方・具体さのまま</b>、相手の会社に当てはめて <code>{ai_intro}</code> を作ります。例文に <code>〔事例〕</code> と書いた所には、下の「自社の事例」の<b>名前だけ</b>が入ります(事例の文はAIに書かせません)。どの種類を使うかは④で選べます(おまかせも可)。</p>
     <div id="aiTypes"></div>
     <div class="row"><button type="button" class="sm" id="aiTypeAdd">+ 種類を追加</button><button type="button" class="sm" id="aiTypesReset">会社共通の種類と例文に戻す</button></div>
-    <label><span class="block">自社の事例(1行に1つ「本文に入れる名前：どんな見せ方か」。本文に入るのは「：」より前の<b>名前だけ</b>です。見せ方は、AIが<b>その方法で実現できる場面だけ</b>を考えるために使います。見せ方は本文には出ませんが、Google(Gemini)には送られます) <button type="button" class="sm" id="aiCasesReset">会社共通の事例に戻す</button></span><textarea id="aiCases" style="min-height:150px;font-size:12.5px"></textarea></label>
+    <label><span class="block">自社の事例(1行に1つ「本文に入れる名前：どんな見せ方か」。本文に入るのは「：」より前の<b>名前だけ</b>です。「：」の後ろは社内用のメモで、本文には出ません。相手に近い事例を選ぶため、名前と最後の「(…向け)」だけがGoogle(Gemini)に送られます) <button type="button" class="sm" id="aiCasesReset">会社共通の事例に戻す</button></span><textarea id="aiCases" style="min-height:150px;font-size:12.5px"></textarea></label>
     <p class="hint" style="margin:2px 0 0">💡 リストに「<b>きっかけ</b>」という列を作り、「〇〇展2026に出展」「渋谷でポップアップ開催」のように書いておくと、AIがそれを最優先で使います(相手のページにも渡るので、公開情報だけを書いてください)。</p>
     <label>提案の方向性<input id="aiAngle" placeholder="例: 展示会ブース・ポップアップ・新商品PRなどを、貴社に合わせて企画から提案"></label>
     <label>調べても使える取り組みが見つからなかったときの一文(空欄なら何も入れません)<input id="aiIntroFallback" placeholder="例: 貴社の取り組みを拝見し、ご連絡いたしました。"></label>

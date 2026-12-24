@@ -32,6 +32,9 @@ function loadSettings() {
   const s = LS.get("ff_settings", {});
   SETTINGS = Object.assign({}, DEFAULT_SETTINGS, s); SETTINGS.sender = Object.assign({}, DEFAULT_SETTINGS.sender, s.sender || {});
   SETTINGS.subject = fixKeys(SETTINGS.subject); SETTINGS.message = fixKeys(SETTINGS.message);
+  if (s.ai && Array.isArray(s.ai.types) && s.ai.types.length) {
+    const v = typesFresh(s.ai.types); if (JSON.stringify(v) !== JSON.stringify(s.ai.types)) { SETTINGS.ai = Object.assign({}, s.ai, { types: v }); LS.set("ff_settings", Object.assign({}, s, { ai: SETTINGS.ai })); }
+  }
 }
 function collectSettings() {
   const s = JSON.parse(JSON.stringify(SETTINGS));
@@ -87,6 +90,12 @@ function aiCases(ai) {
 // ---- 営業対象の種類と例文(未設定なら会社共通のもの)
 const cleanType = t => ({ n: String(t && t.n || "").replace(/[<>{}]/g, "").trim().slice(0, 30), w: String(t && t.w || "").replace(/[<>{}]/g, "").trim().slice(0, 80), x: String(t && t.x || "").replace(/[<>{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 400) });
 function typeList(ai) { return (Array.isArray(ai.types) ? ai.types : window.__TYPES || []).map(cleanType).filter(t => t.n && t.x.length >= 15).slice(0, 10); }
+// 保存してある例文のうち、前の「会社共通の例文」のまま(手直しなし)のものは、今の共通の例文に置き換える。手直ししたものは触らない
+function typesFresh(list) {
+  const team = (window.__TYPES || []).map(cleanType), old = window.__TYPES_OLD || [];
+  const out = list.map(cleanType).map(q => { const t = team.find(y => y.n === q.n); return t && t.x !== q.x && old.includes(typeKey(q.x)) ? t : q; });
+  return JSON.stringify(out) === JSON.stringify(team) ? null : out;
+}
 function aiTypes(ai) { const t = typeList(ai); return t.length ? t : undefined; }
 function typeKey(n) { let h = 5381; n = String(n || ""); for (let i = 0; i < n.length; i++) h = ((h << 5) + h + n.charCodeAt(i)) >>> 0; return h.toString(36); }   // engine.js と同じ計算
 // この行に使う種類: リストの「種類」列 → ④で選んだ種類 → 空(AIにおまかせ)

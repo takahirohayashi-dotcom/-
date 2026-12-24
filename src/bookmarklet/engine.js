@@ -33,9 +33,9 @@ function readLead() {
   } catch (e) { return null; }
 }
 
-// 一文の根拠(どこが事実で、どこがAIの想像か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
+// 一文の根拠(どこが事実で、どこがAIの提案か・出典)。入れた一文があるときだけ、通知とサイドパネルに出す
 var evid = null;
-var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIが考えた案・感想"], c: ["#dbeafe", "登録した事例"] };
+var SEG = { f: ["#dcfce7", "事実(出典あり)"], g: ["#fef3c7", "AIが考えた提案"], c: ["#dbeafe", "登録した事例"] };
 function evBlock() {
   var b = D.createElement("div"); b.style.cssText = "margin:8px 0 2px;padding:8px 10px;background:#fff;border:1px solid #d0d5dd;border-radius:8px;font-size:12.5px;line-height:1.75";
   function row(t, css) { var e = D.createElement("div"); e.textContent = t; if (css) e.style.cssText = css; b.appendChild(e); return e; }
