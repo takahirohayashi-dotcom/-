@@ -707,7 +707,8 @@ async function companyFacts(onProgress) {
   var ex = [], sp = [], ac = [], dup = {}, urlOf = {};
   docs.forEach(function (d) {
     docText(d).split(/\n|。/).forEach(function (line) {
-      var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1; urlOf[l] = d.__url || here;
+      var l = line.replace(/\s+/g, " ").trim(); if (l.length < 8 || l.length > 160 || dup[l]) return; dup[l] = 1; if (AI && AI.types && AICORE.isLabel(l)) return;   // 見出し・メニューだけの行は材料にしない
+       urlOf[l] = d.__url || here;
       if (AI && AI.types && EXPO_RE.test(l)) ex.push(l); else if (SPONSOR_RE.test(l)) sp.push(l); else if (ACT_RE.test(l)) ac.push(l);
     });
   });

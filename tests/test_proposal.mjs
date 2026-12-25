@@ -219,4 +219,19 @@ x = await run([good], { examples: [{ x: "〇〇を拝見し、まずは情報交
   x = await run([sp], { type: 0, types: my("大阪マラソン2027のオフィシャルスポンサーとして大会を支えられているお取り組みを拝見し、地域に根ざしたイベントへの協賛姿勢に惹かれ、ご連絡いたしました。") }); ok(x.r.intro === sp.intro, "後ろに相手を決めつける言葉がある例文は、そのまま付けずAIに書き直させる");
   ok(shared.every(q => !/[〇○◯]{2}|でしたら/.test(q.x) && q.x.length <= 75), "共通の例文は、どれも短い(75字以内)");
 }
+// ---- 実際に「なんやこれ」と言われた文(サイトの見出し「新製品情報」+「PRODUCTS」を、商品名と取り違えた)
+{
+  const F = { company: "株式会社湯けむり製作所", title: "湯けむり製作所", text: "炭酸入浴剤を製造 新製品情報 PRODUCTS イベント情報", types: shared, cases }, ix = n => shared.findIndex(q => q.n.includes(n));
+  const go = (n, facts, o, extra) => run([].concat(o).map(q => Object.assign({ type: n < 0 ? 0 : n, kind: "product", case: -1 }, q)), Object.assign({}, F, { type: n, facts }, extra || {}));
+  const labels = ["新製品情報PRODUCTS", "新製品情報 PRODUCTS", "NEW PRODUCTS 新製品", "製品・サービス情報", "イベント・展示会情報 EVENT", "新商品のご案内はこちら", "最新のお知らせ一覧 NEWS", "おすすめ商品ピックアップ", "キャンペーン情報 CAMPAIGN", "商品ラインナップ LINE UP", "冷凍食品の新製品情報", "業務用新商品一覧 PRODUCTS", "2026年 新製品情報を更新しました", "展示会・イベント出展情報 EXHIBITION", "新商品・期間限定商品", "オフィシャルスポンサー", "プロモーション PROMOTION EVENTS"];
+  const reals = ["新商品「森の香り」を発売しました", "2026.12.01 東京インターナショナル・ギフト・ショー春2027に出展します", "CEATEC 2026 出展のご案内", "FOODEX JAPAN 2027 出展情報", "湯の町FCとのスポンサー契約更新のお知らせ", "「ぽかぽか」新発売のお知らせ", "新製品 KX-200シリーズを発売", "湯けむりフェスタ2026を開催しました", "新商品展示会を開催しました", "塩こうじ鍋つゆ 新発売", "原宿にポップアップストアをオープン", "「新商品まつり」を開催します"];
+  for (const l of labels) ok(A.isLabel(l), "見出しとして捨てる: " + l);
+  for (const l of reals) ok(!A.isLabel(l), "お知らせとして残す: " + l);
+  const ng = { fact: "新製品情報PRODUCTS", intro: "新製品情報PRODUCTSを拝見し、" }, g = { fact: "新商品「森の香り」", intro: "新商品「森の香り」を拝見し、" };
+  x = await go(ix("新商品"), ["新製品情報PRODUCTS"], ng); ok(x.r.intro === "" && x.r.rejected && !/facts":\["新製品情報/.test(x.prompts[0]), "「新製品情報PRODUCTSを拝見し」は使わない(理由: " + x.r.rejected + ")");
+  x = await go(ix("新商品"), ["新製品情報PRODUCTS", "新商品「森の香り」を発売しました"], [ng, g]); ok(x.r.intro === "新商品「森の香り」を拝見し、つい人に話したくなるPRイベントづくりでお役に立てればと思い、ご連絡いたしました。", "本物の商品名があれば、そちらで書き直す: " + x.r.intro.slice(0, 16));
+  for (const [n, f, intro] of [["新商品", "新製品情報", "新製品情報を拝見し、"], ["新商品", "新製品", "貴社の新製品を拝見し、"], ["新商品", "PRODUCTS", "新製品PRODUCTSを拝見し、"], ["全般", "イベント情報", "イベント情報を拝見し、"], ["出展", "イベント情報", "展示会へのご出展を拝見し、"]]) { x = await go(ix(n), ["新商品「森の香り」を発売しました"], { fact: f, intro }); ok(x.r.intro === "" , "使わない: " + intro + "(" + x.r.rejected.slice(0, 40) + ")"); }
+  x = await go(ix("新商品"), ["新商品「森の香り」を発売しました 新製品情報"], { fact: "新商品「森の香り」", intro: "新製品情報「森の香り」を拝見し、" }); ok(x.r.intro === "" && /見出しの言葉/.test(x.prompts[1]), "名前があっても、見出しの言葉が混ざった文は書き直させる");
+  for (const [n, f, fact, intro] of [["出展", "CEATEC 2026 出展のご案内", "CEATEC 2026 出展", "CEATEC 2026へのご出展を拝見し、"], ["新商品", "新製品 KX-200シリーズを発売", "新製品 KX-200シリーズ", "新製品「KX-200シリーズ」を拝見し、"], ["新商品", "「ぽかぽか」新発売のお知らせ", "「ぽかぽか」新発売", "新発売の「ぽかぽか」を拝見し、"], ["主催", "新商品展示会を開催しました", "新商品展示会を開催", "新商品展示会のご開催を拝見し、"], ["協賛", "湯の町FCとのスポンサー契約更新のお知らせ", "湯の町FCとのスポンサー契約", "湯の町FCとのスポンサー契約更新のお知らせを拝見し、"]]) { x = await go(ix(n), [f], { fact, intro, kind: n === "出展" ? "expo" : "event" }); ok(x.r.intro.startsWith(intro), "本物は今まで通り使う: " + intro + (x.r.rejected || "")); }
+}
 process.exit(bad ? 1 : 0);

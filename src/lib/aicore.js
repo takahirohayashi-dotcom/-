@@ -88,6 +88,15 @@ const TAILS = { host: "来場された方がつい参加したくなる企画づ
 const SPON = /協賛|スポンサー|パートナー|サポーター|サプライヤー|後援|ネーミングライツ|命名権|冠大会/, EXPO = /出展|出店|見本市/, HOST = /主催|開催|開きま(?:す|した)|実施(?:し|いた)/;
 const lineCat = r => /主催/.test(r) ? "host" : SPON.test(r) ? "sponsor" : EXPO.test(r) ? "expo" : HOST.test(r) ? "host" : /新商品|新製品|新発売|発売|ポップアップ|pop-?up/i.test(r) ? "product" : "any";
 const fits = (cat, r) => cat === "any" || cat === "place" || lineCat(r) === cat || (cat === "expo" && /展示会|ブース/.test(r) && !HOST.test(r)) || (cat === "product" && /商品|製品|キャンペーン|限定|コラボ/.test(r) && !SPON.test(r));
+// 見出しやメニューによくある言葉。これを取り除いて何も残らないものは、名前ではなく見出し(「新製品情報PRODUCTS」「イベント・展示会情報 EVENT」など)
+const GEN_EN = /(^|[^a-z])(?:new|products?|news|events?|informations?|info|topics?|items?|line-?ups?|releases?|press|exhibitions?|campaigns?|promotions?|services?|solutions?|catalogs?|top|home|more|view|all|list|categor(?:y|ies)|pick|up|pickup|recommend(?:ed)?|about|us|company|corporate|profile|recruit|brands?|blog|columns?|media|stores?|shops?|online|contact|works?|cases?|reports?|sale|special|features?|what's|our|the|and|of|for|updates?|archives?|index|pages?|details?|read|menu|en|jp|pdf|web|site)(?![a-z])/g;
+const GEN_JA = /新製品|新商品|製品|商品|新作|新着|最新|新発売|発売|販売|情報|一覧|紹介|案内|お知らせ|おしらせ|ニュース|プレス|リリース|トピックス?|イベント|展示会|見本市|セミナー|キャンペーン|フェア|ポップアップ|プロモーション|開始|決定|予定|更新|追加|掲載|公開|登場|ページ|サイト|ホーム|トップ|メニュー|ウェブ|詳細|詳しく|もっと見る|すべて|全て|見る|探す|こちら|ラインナップ|ラインアップ|カタログ|資料|請求|ダウンロード|サービス|ソリューション|事業|活動|取り組み|取組|実績|事例|導入|企業|会社|概要|沿革|採用|当社|弊社|自社|貴社|御社|各種|オフィシャル|スポンサー|公式|協賛|パートナー|サポーター|契約|締結|出展|出店|ブース|開催|主催|共同|特設|特集|おすすめ|オススメ|注目|ピックアップ|人気|ランキング|カテゴリー?|シリーズ|ブランド|オンライン|ショップ|ストア|通販|検索|問い?合わ?せ|期間|限定|先行|予約|受付|過去|今後|今年|来年|昨年|今月|今週|本日|務めら?|拝見|いただ|しました|します|しまして|いたしまし|された|されて|される|している|して|いる|なる|また|および|として|による|から|まで|より|への|での|には|では|など|[春夏秋冬年月日第回弾中度版号用別のをがはにへとでやもごお]/g;
+const rare = x => { let t = String(x || "").normalize("NFKC").toLowerCase().replace(/[0-9]+/g, " "), p; do { p = t; t = t.replace(GEN_EN, "$1 "); } while (t !== p); return t.replace(GEN_JA, " ").replace(/[^a-z一-龥々ぁ-んァ-ヶー]/g, ""); };
+const quoted = x => (String(x || "").match(/[「『"“][^」』"”]{2,60}[」』"”]/g) || []).map(q => q.slice(1, -1));
+// 名前(催し・商品・チームなど)が入っているか。カギかっこの中は、ひらがなだけの名前もあるので別に見る
+const named = x => rare(x).length >= 2 || quoted(x).some(q => rare(q).length >= 1);
+// 見出し・メニューだけの行か。「冷凍食品の新製品情報」のように、分類+「情報・一覧」で終わる行も見出しとみなす
+const isLabel = r => !named(r) && !/(?:開催|出展|協賛|発売)(?:し|いた|され|決定)/.test(r) || !quoted(r).length && r.length <= 40 && /(?:製品|商品|イベント|キャンペーン|ニュース|新着|最新|お知らせ|サービス)[^。、]{0,3}(?:情報|一覧|ラインナップ|ラインアップ|カタログ|ページ)[\s\/|:：]*(?:[A-Za-z][A-Za-z\s&'-]*)?$/.test(r) && !/出展|協賛|スポンサー/.test(r);
 // 営業の話題にしないお知らせ(社内の行事・悪い知らせ)
 const NOTOPIC = /説明会|株主総会|採用|選考|入社|内定|決算|人事異動|お詫び|おわび|不具合|リコール|自主回収|回収の|訃報|逝去|販売終了|生産終了|閉店|休業|中止|延期|システム障害|メンテナンス/;
 const HEAD = /^[^。]*?拝見(?:させていただ(?:きまして、?|きました。?|いて、?|き、?)|しまして、?|しました。?|して、?|し、?|いたしまして、?|いたしました。?|いたし、?)/, CLAIM = "地域|地元|地方|伝統|歴史|老舗|環境|社会貢献|サステナ[ァ-ヶー]*|文化|教育|若者|若い|子ども|子供|家族|健康|世界中|最先端|革新|先進|人気|話題|業界|国内|挑戦|情熱|こだわり|想い|理念";
@@ -111,9 +120,9 @@ async function proposal(call, b, cases0, types0) {
   const core = nfk(String(b.company || "").replace(/株式会社|有限会社|合同会社|\(株\)|（株）/g, "")), cases = cases0.filter(c => core.length < 2 || nfk(caseName(c)).indexOf(core) < 0);
   const types = types0.map(t => plainEx(t, cases)), lay = types.map(t => { const l = layout(t.x, cases); return Object.assign(l, { lk: l.mode === "free" ? null : lockOf(l.ex) }); });
   const d = new Date(), today = d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日", note = clip(b.note, 100);
-  const nt = timeOf(note, d, true), data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), note: note + (note && nt ? (nt < 0 ? "【すでに終わった催し】" : "【これから開かれる催し】") : ""), facts };
+  const nt = timeOf(note, d, true), data = { company: clip(b.company, 60), title: clip(b.title, 120), about: clip(b.text, 1500), note: note + (note && nt ? (nt < 0 ? "【すでに終わった催し】" : "【これから開かれる催し】") : ""), facts: facts.filter(x => !isLabel(x)) };
   // 出典をたどれるように、資料を1件ずつ持っておく(note=リストの「きっかけ」、page=相手のサイトの紹介文、数字=factsの番号)
-  const items = [["note", note], ["page", data.title], ["page", data.about]].concat(facts.map((x, i) => [i, x])).filter(x => x[1]).map(x => ({ at: x[0], raw: x[1], n: nfk(x[1]) }));
+  const items = [["note", note], ["page", data.title], ["page", data.about]].concat(facts.map((x, i) => [i, x]).filter(x => !isLabel(x[1]))).filter(x => x[1]).map(x => ({ at: x[0], raw: x[1], n: nfk(x[1]) }));
   const src = items.map(x => x.n).join(" "), angle = clip(b.angle, 80);
   const fixed = Number.isInteger(b.type) && types[b.type] ? b.type : -1;   // 種類の指定があればそれだけ。なければAIが相手に合わせて選ぶ
   // おまかせのとき: 出展・自社の催し・ポップアップ・新商品の情報があれば、協賛の種類は候補から外す(スポンサーのお知らせより、提案につながる話題を使う)
@@ -130,6 +139,7 @@ async function proposal(call, b, cases0, types0) {
     "・「こんなことができたらと想像しておりました」「〜があったら」のように、貴社の中のことを勝手に想像した話は書かない(厚かましく聞こえるため)。\n" +
     "・演出の具体的な案・場面・来場者の体験の描写は書かない(決めつけた提案に見えるため)。例文に「〇〇できる施策」のような空欄があれば、「貴社商品のプロモーションや集客イベントといった施策」のように用途で埋める。「商品」「製品」「サービス」などの呼び方は、貴社に合うものにする。\n" : "") + (lkT.length && frT.length ? "【共通】\n" : "") +
     "・「拝見し」までは事実だけを書く。資料にある催し名・商品名を表記どおりに使い、飾る言葉や説明(「人気の」「高精度な」など)を足さない。\n" +
+    "・サイトの見出しやメニューの言葉(「新製品情報」「PRODUCTS」「イベント情報」「お知らせ一覧」など)は、名前ではないので使わない。催し・商品・サービス・チームなどの名前がはっきり分かるものだけを使い、名前が見つからなければ空にする。\n" +
     "・立場を取り違えない。貴社が自分で開いている催しだけを「ご開催」と書く。協賛・スポンサーをしている催しは「〇〇のスポンサーをされていると拝見し」、出展している催しは「〇〇へのご出展を拝見し」と書く。\n" +
     "・会社説明会・株主総会・採用・決算・お詫び・回収・閉店・中止のお知らせは使わない。\n" +
     "・例文に出てくる会社名・催し・商品・場面と、相手を説明する言葉は見本なので使わない。貴社の事実に合わせて、後半の言葉も選び直す(スポーツチームとの契約を「イベントへの協賛」と書くような食い違いを作らない)。例文の〇〇は空欄なので、必ず実際の内容で埋める。\n" +
@@ -285,6 +295,11 @@ function badProposal(s0, o, src, cases, angle, L, max, it) {
   if (ev.length) return "資料にも事例にも無い催しの名前(" + ev[0] + ")が入っています";
   const q = (s.match(/[「『][^」』]{2,40}[」』]/g) || []).map(x => x.slice(1, -1)).filter(x => ok.indexOf(nfk(x)) < 0); if (q.length) return "資料に無い名前(「" + q[0] + "」)が入っています";
   const seen = s.match(/^[^。]*?拝見/), un = seen ? unknownWord(seen[0], src + nfk(c)) : ""; if (un) return "「拝見し」までの事実の部分に、資料に無い言葉(" + un + ")が入っています";
+  if (seen) {   // 「新製品情報PRODUCTSを拝見し」のように、見出しを名前と取り違えていないか
+    const h = seen[0].replace(/[「『"“][^」』"”]*[」』"”]/g, " "), hd = h.normalize("NFKC").match(/(?:製品|商品|イベント|展示会|出展|開催|新着|最新|会社|企業|キャンペーン)情報|一覧|ライン[ナア]ップ|(?:^|[^A-Za-z])(?:products?|news|information|topics|events?)(?![A-Za-z])/i);
+    if (hd && !quoted(it.raw).some(q => q.indexOf(hd[0]) >= 0)) return "「" + hd[0].replace(/^[^A-Za-z一-龥ァ-ヶ]/, "") + "」はサイトの見出しの言葉です。見出しは使わず、催し・商品などの名前を書く";
+    if (!named(seen[0]) && !(/主催|開催/.test(it.raw) && it.at !== "page")) return "催し・商品などの名前が入っていません(「新製品」「イベント」だけでは、何のことか伝わらない)。名前がはっきり分かる事実を使う";
+  }
   if (seen && /主催|開催/.test(seen[0]) && it.at !== "page" && /sponsor|expo/.test(lineCat(it.raw))) return "貴社が開いた催しとは書かれていません(協賛なら「〇〇のスポンサーをされていると拝見し」、出展なら「〇〇へのご出展を拝見し」と書く)";
   // 相手を説明する言葉(「地域に根ざした」など)は、感想の部分でも資料に必要。例文の言葉の使い回しや、決めつけを防ぐ
   const rest = c ? s.split(caseName(c)).join("") : s, ch = (rest.match(new RegExp(CLAIM, "g")) || []).find(x => src.indexOf(nfk(x)) < 0);
@@ -409,5 +424,5 @@ async function websearch(search, b) {
   return { fact: fact.indexOf(ev.slice(0, 4)) >= 0 ? fact : (ev + "の" + fact).slice(0, 60), source: site };
 }
 
-return { websearch: websearch, company: company, choose: choose, classify: classify, judge: judge, intro: intro, KINDS: KINDS };
+return { isLabel: isLabel, websearch: websearch, company: company, choose: choose, classify: classify, judge: judge, intro: intro, KINDS: KINDS };
 })();
