@@ -787,6 +787,9 @@ var TOAST_ID = "__ff_toast";
 // Chrome拡張から動かしたとき(CFG.ext)。キーや合言葉はページに渡さず、拡張の裏側(バックグラウンド)が付けて通信する
 var EXT = !!(CFG.ext && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage);
 function extSend(m) { if (!EXT) return; try { chrome.runtime.sendMessage(m).catch(function () {}); } catch (e) { /* 拡張が更新された直後など */ } }
+// 拡張だけ: 別サイトの枠(埋め込みフォーム)の中で動いているとき。通知は枠の中ではなく、元のページとサイドパネルに出す
+var IN = EXT && !!CFG.frame;
+function extAsk(m) { if (!EXT) return Promise.resolve(null); try { return chrome.runtime.sendMessage(m).catch(function () { return null; }); } catch (e) { return Promise.resolve(null); } }
 var AGAIN = EXT ? "開いたら自動で入力します" : "開いたら、もう一度ブックマークを押してください";
 
 function readLead() {
@@ -829,14 +832,15 @@ function evBlock() {
   if (!evid.checked) row("⚠ AIの見直しができていません。事実の部分を必ず確認してください", "color:#b45309");
   return b;
 }
-function toast(lines, kind) {
+function toast(lines, kind, relayed) {
   dropCleanFrame();
   var old = D.getElementById(TOAST_ID); if (old) old.remove();
   var box = D.createElement("div"); box.id = TOAST_ID;
   box.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:360px;padding:12px 14px;border-radius:10px;" +
     "font:13px/1.6 -apple-system,'Hiragino Sans','Yu Gothic',sans-serif;color:#1d2330;box-shadow:0 6px 24px rgba(0,0,0,.25);" +
     "background:" + (kind === "err" ? "#fff1f0" : kind === "warn" ? "#fff7ed" : "#ecfdf3") + ";border:1px solid " + (kind === "err" ? "#f5b5ad" : kind === "warn" ? "#fed7aa" : "#b7e4c7");
-  if (EXT) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12), ev: evid });
+  if (EXT && !relayed) extSend({ t: "toast", kind: kind || "ok", lines: lines.map(function (l) { return typeof l === "string" ? l : (l && l.text) || ""; }).filter(Boolean).slice(0, 12), ev: evid });
+  if (IN) return;
   if (CFG.v) lines = lines.concat([(EXT ? "(拡張 版 " : "(ブックマーク版 ") + CFG.v + ")"]);
   lines.forEach(function (l, i) {
     var p = D.createElement("div");
@@ -1025,12 +1029,13 @@ function norm(t) { return String(t || "").toLowerCase().replace(/[\s　]/g, "").
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } }
 function pageText() { return ((D.title || "") + " " + (D.body ? D.body.innerText || "" : "")); }
 // 埋め込み(別サイトの枠)のうち、問い合わせフォームらしいものを1つ選ぶ(チャット・広告・地図などは選ばない)
+var badFrames = [];   // 拡張が中を見て、ログイン・決済・チャットなどと分かった枠
 function formFrame() {
   var form = /pardot|\/l\/\d+\/|hsforms|hubspot\.com\/(forms|share)|docs\.google\.com\/forms|forms\.gle|form\.run|formrun|formmailer|tayori|typeform|jotform|formstack|mktoweb|marketo|kintoneapp|form\.kintone|cognitoforms|zohopublic|forms\.zoho|wufoo|forms\.office|forms\.microsoft|questant|formzu|ssl\.form-mailer|f\.msgs|bownow|satori|b2bpage|form|contact|inquiry|toiawase|otoiawase|enquiry|entry/i;
-  var widget = /intercom|zendesk|zopim|livechat|tawk|crisp|drift|chatwork|chatplus|channel\.io|karte|userlocal|app\.hubspot|js\.hs-|recaptcha|hcaptcha|turnstile|youtube|vimeo|maps|facebook|twitter|instagram|line\.me|doubleclick|googletagmanager|analytics/i;
+  var widget = /intercom|zendesk|zopim|livechat|tawk|crisp|drift|chatwork|chatplus|channel\.io|karte|userlocal|app\.hubspot|js\.hs-|recaptcha|hcaptcha|turnstile|youtube|vimeo|maps|facebook|twitter|instagram|line\.me|doubleclick|googletagmanager|analytics|chat|login|signin/i;
   var best = null, bs = 0, big = [];
   [].forEach.call(D.querySelectorAll("iframe"), function (f) {
-    var src = f.src || ""; if (!/^https?:\/\//i.test(src) || widget.test(src)) return;
+    var src = f.src || ""; if (!/^https?:\/\//i.test(src) || widget.test(src) || badFrames.indexOf(src.split("#")[0]) >= 0) return;
     var same = false; try { same = !!(f.contentDocument && f.contentDocument.body); } catch (err) { same = false; } if (same) return;
     var r = f.getBoundingClientRect(), s = (form.test(src) ? 2 : 0) + (r.height >= 250 ? 1 : 0) + (r.width >= 250 ? 1 : 0);
     if (s >= 2) big.push(src);
@@ -1054,7 +1059,7 @@ function leadHash(c, hi) {   // 埋め込みフォームのページへ、相手
 function otherOriginFrames() {
   var skip = /recaptcha|hcaptcha|turnstile|google\.com\/maps|youtube|youtu\.be|vimeo|facebook|twitter|instagram|doubleclick|googletagmanager|analytics|line\.me|addthis/i, out = [];
   [].forEach.call(D.querySelectorAll("iframe"), function (f) {
-    var src = f.src || ""; if (!/^https?:/.test(src) || skip.test(src)) return;
+    var src = f.src || ""; if (!/^https?:/.test(src) || skip.test(src) || badFrames.indexOf(src.split("#")[0]) >= 0) return;
     var same = false; try { same = !!(f.contentDocument && f.contentDocument.body); } catch (e) { same = false; }
     if (!same) out.push(src);
   });
@@ -1558,6 +1563,43 @@ docs.forEach(function (d) {
   if (!best || r.fields.length > best.fields.length) best = { doc: d, fields: r.fields };
 });
 var preKinds = {}, aiForm = false;
+// 埋め込みフォーム(別サイトの枠): 拡張なら、ページを移動せずに枠の中へ直接入力する
+var frameTried = false;
+async function fillFrame() {
+  if (!EXT || IN || frameTried) return false; frameTried = true;
+  var n, slow = /contact|inquiry|enquiry|toiawase|form|問い?合わ?せ/i.test(location.pathname + " " + (D.title || ""));   // お問い合わせのページなら、あとから表示される埋め込みを少し待つ
+  for (n = 0; n < 6 && !otherOriginFrames().length; n++) { if (!slow || (best && FC.looksLikeForm(best.fields))) return false; await new Promise(function (r) { setTimeout(r, 600); }); }
+  if (!otherOriginFrames().length) return false;
+  var hit = await extAsk({ t: "frameFind", wait: formFrame() ? 1 : 0 }); if (!hit || !hit.doc) { badFrames = hit && Array.isArray(hit.bad) ? hit.bad : []; return false; }
+  await frameCompany();
+  var fi = null;
+  if (AI && AI.intro && /\{ai_intro\}/.test((CFG.message || "") + (CFG.subject || "")) && !(lead && lead.i)) fi = await researchIntro(company);
+  var done = new Promise(function (res) {
+    if (window.__ffFT) try { chrome.runtime.onMessage.removeListener(window.__ffFT); } catch (e) { /* noop */ }
+    window.__ffFT = function (m) {
+      if (!m || m.t !== "ftoast") return;
+      if (m.ng) return res(false);
+      evid = m.ev || null; toast((m.lines || []).map(String), m.kind, true); if (!/^フォームかどうか/.test(String((m.lines || [])[0] || ""))) res(true);
+    };
+    chrome.runtime.onMessage.addListener(window.__ffFT); setTimeout(function () { res(false); }, 15000);
+  });
+  toast(["埋め込みフォームに入力しています…"], "ok");
+  var r = await extAsk({ t: "frameRun", doc: hit.doc, raw: leadHash(company, fi) });
+  if (!r || !r.ok || !(await done)) { if (fi && fi.intro) frameIntro = fi; return false; }
+  [].some.call(D.querySelectorAll("iframe"), function (f) {   // 入力した枠が画面の外にあれば、見える所まで動かす
+    if ((f.src || "").split("#")[0] !== hit.url) return false; var b = f.getBoundingClientRect();
+    if (b.top > innerHeight * 0.7 || b.bottom < 80) f.scrollIntoView({ block: "start", behavior: "smooth" }); return true;
+  });
+  return true;
+}
+var frameIntro = null;
+async function frameCompany() {   // 枠の中では相手の会社が分からないので、元のページで先に会社名を決める
+  if (company) return; var g1 = companyHints(), nm = "";
+  if (AI) { toast(["埋め込みフォームに入力する準備をしています…"], "ok"); var cn1 = await aiCall("/company", g1); nm = cn1 && cn1.name && namedOnPage(cn1.name, g1) ? cn1.name : ""; }
+  company = nm || g1.guess || "";
+}
+// 元のページにメルマガ登録などの小さいフォームしかなく、本文の欄が無いときも、埋め込みの問い合わせフォームを優先する
+if (EXT && !IN && best && FC.looksLikeForm(best.fields) && !best.fields.some(function (f) { return f.type === "textarea"; }) && await fillFrame()) return;
 if (!best || !FC.looksLikeForm(best.fields)) {
   if (/(^|\.)(claude\.ai|claudeusercontent\.com|anthropic\.com)$/i.test(location.hostname)) return toast(["ここはツールの画面です", "このボタンは、相手の会社の問い合わせフォームのページを開いてから押してください", AI ? "このブックマークにはAI(" + (AI.key ? "Geminiのキー" : "中継サーバー") + ")の設定が入っています" : "このブックマークにはAIの設定が入っていません(キーを入れて保存し、ブックマークを作り直してください)"], "warn");
   // ツールのルールではフォームと判断できなくても、AIが「名前・メール・本文などの入力欄がある」と判断したら入力する
@@ -1571,17 +1613,15 @@ if (!best || !FC.looksLikeForm(best.fields)) {
       if (useful.length >= 2 && (kset.email || kset.message)) { aiForm = true; useful.forEach(function (k) { preKinds[+k] = ks0[k]; }); }
     }
   }
+  if (!aiForm && IN) return extSend({ t: "frameNg" });   // 枠の中を読み取れなかった → 元のページに任せる(フォームのページを開く)
+  if (!aiForm && await fillFrame()) return;
   if (!aiForm) {
   // 問い合わせフォームが別サイトの枠に埋め込まれている → そのフォームのページを自動で開く(会社名を引き継ぐ)
   var ff = formFrame();
   if (ff) {
-    if (!company) {
-      var g1 = companyHints(), nm = "";
-      if (AI) { toast(["埋め込みフォームを開く準備をしています…"], "ok"); var cn1 = await aiCall("/company", g1); nm = cn1 && cn1.name && namedOnPage(cn1.name, g1) ? cn1.name : ""; }
-      company = nm || g1.guess || "";
-    }
-    var hopIntro = null;
-    if (AI && AI.intro && /\{ai_intro\}/.test((CFG.message || "") + (CFG.subject || "")) && !(lead && lead.i)) hopIntro = await researchIntro(company);   // フォームのページは別サイトなので、ここ(相手の会社のサイト)で先に調べておく
+    await frameCompany();
+    var hopIntro = frameIntro;
+    if (!hopIntro && AI && AI.intro && /\{ai_intro\}/.test((CFG.message || "") + (CFG.subject || "")) && !(lead && lead.i)) hopIntro = await researchIntro(company);   // フォームのページは別サイトなので、ここ(相手の会社のサイト)で先に調べておく
     var dest = ff + (ff.indexOf("#") >= 0 ? "&ff=" : "#ff=") + leadHash(company, hopIntro);
     toast(["フォームは別のサイトの枠に埋め込まれているため、フォームのページを開きます", company ? "相手の会社名「" + company + "」を引き継ぎます" : "", AGAIN, { href: dest, text: "▶ 開かないときはこちら(" + hostOf(ff) + ")" }].filter(Boolean), "warn");
     extSend({ t: "hop", url: dest });
@@ -1621,6 +1661,7 @@ if (!company) {
   var g = companyHints(), aiName = "";
   if (AI) { toast(["相手の会社名を読み取っています…"], "ok"); var cn = await aiCall("/company", g); aiName = cn && cn.name && namedOnPage(cn.name, g) ? cn.name : ""; }
   if (aiName) { company = aiName; companyNote = "相手の会社名をAIがページから読み取りました:「" + company + "」(違うときは本文を直してください)"; }
+  else if (IN) company = "";   // 枠の中では入力窓を出せない
   else { var ans = window.prompt("相手の会社名を入力してください(本文の {company} に入ります。空欄でもOK)", g.guess || ""); if (ans === null) return; company = ans.trim(); }
   if (lead) lead.c = company; else window.__ffLead = { c: company, r: {} };
 }

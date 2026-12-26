@@ -114,6 +114,40 @@ async function inject(tabId, raw, auto, expect) {
   } catch (e) { await notice("このページでは動かせませんでした(" + String(e && e.message || e).slice(0, 80) + ")"); return false; }
 }
 
+// ---- 埋め込みフォーム(別サイトの枠)
+const WIDGET = /intercom|zendesk|zopim|livechat|tawk|crisp|drift|chatwork|chatplus|channel\.io|karte|userlocal|recaptcha|hcaptcha|turnstile|captcha|youtube|vimeo|\/maps|facebook|twitter|instagram|line\.me|doubleclick|googlesyndication|googletagmanager|analytics|stripe|paypal|accounts\.google|login|signin|chat/i;
+// 枠の中を見て、問い合わせフォームらしいかだけを返す(入力された中身は読まない)
+function probeFrame() {
+  if (window.top === window || innerWidth < 200 || innerHeight < 120) return null;
+  const q = [...document.querySelectorAll("input,textarea,select")].filter((e) => !e.disabled && !/^(hidden|submit|button|image|reset)$/.test(e.type) && e.getClientRects().length);
+  if (q.some((e) => e.type === "password" || /^cc-/.test(e.autocomplete || ""))) return { url: location.href.split("#")[0], origin: location.origin, bad: 1 };   // ログイン・カード決済の枠には入力しない
+  const mail = q.some((e) => e.type === "email" || /mail|メール/i.test((e.name || "") + (e.id || "") + (e.placeholder || "")));
+  return { url: location.href.split("#")[0], origin: location.origin, n: q.length, ta: q.some((e) => e.tagName === "TEXTAREA"), mail };
+}
+async function frameFind(tab, wait) {
+  const own = new URL(tab.url).origin; let bad = [];
+  for (let i = 0; i < (wait ? 9 : 4); i++) {   // 後から表示される枠を少し待つ
+    let rs = []; try { rs = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: probeFrame }); } catch (e) { rs = []; }
+    bad = rs.filter((r) => r.frameId !== 0 && r.result && (r.result.bad || WIDGET.test(r.result.url))).map((r) => r.result.url).slice(0, 20);
+    const hit = rs.filter((r) => r.frameId !== 0 && r.result && !r.result.bad && r.documentId && r.result && r.result.origin !== own && /^https?:/.test(r.result.url) && !WIDGET.test(r.result.url) && (r.result.ta && r.result.n >= 2 || r.result.mail && r.result.n >= 4))
+      .sort((a, b) => (b.result.ta - a.result.ta) || (b.result.mail - a.result.mail) || (b.result.n - a.result.n))[0];
+    if (hit) { await S.set({ frameDoc: { tabId: tab.id, doc: hit.documentId, url: hit.result.url } }); return { doc: hit.documentId, url: hit.result.url }; }
+    await sleep(700);
+  }
+  return { bad };
+}
+async function frameRun(tab, m) {
+  const { cfg, frameDoc } = await S.get(["cfg", "frameDoc"]);
+  if (!cfg || !frameDoc || frameDoc.tabId !== tab.id || frameDoc.doc !== m.doc || typeof m.raw !== "string" || m.raw.length > 8000 || !/^[\w-]*$/.test(m.raw)) return { ok: 0 };
+  const target = { tabId: tab.id, documentIds: [frameDoc.doc] };
+  try {
+    await chrome.scripting.executeScript({ target, files: ["engine.js"] });
+    const pc = redact(cfg); pc.frame = 1; pc.lrn = await learnFor(frameDoc.url);
+    await chrome.scripting.executeScript({ target, func: runInPage, args: [pc, m.raw, false, ""] });
+    return { ok: 1 };
+  } catch (e) { return { ok: 0 }; }
+}
+
 // ---- 作業タブで営業先を開く
 async function openLead(m, toolTab) {
   const href = String(m.href || "");
@@ -199,16 +233,25 @@ async function handle(m, sender) {
     if (m.kind === "open") return openLead(m, tab);
     return;
   }
-  if (m.t === "fetch" || m.t === "toast" || m.t === "hop" || m.t === "learn") {   // 相手のページで動く入力エンジンから
-    if (!tab || sender.frameId !== 0) throw new Error("tab");
-    const k = await S.get(["allowTabs", "cfg", "workTabId", "lead"]);
+  if (/^(fetch|toast|hop|learn|frameFind|frameRun|frameNg)$/.test(m.t)) {   // 相手のページで動く入力エンジンから
+    if (!tab) throw new Error("tab");
+    const k = await S.get(["allowTabs", "cfg", "workTabId", "lead", "frameDoc"]);
     if (!(k.allowTabs || []).includes(tab.id)) throw new Error("tab");
+    // 枠の中からは、いま入力している埋め込みフォームの枠だけ受け付ける
+    const inFrame = sender.frameId !== 0; if (inFrame && !(k.frameDoc && k.frameDoc.tabId === tab.id && k.frameDoc.doc === sender.documentId && /^(fetch|toast|learn|frameNg)$/.test(m.t))) throw new Error("frame");
+    const up = (x) => chrome.tabs.sendMessage(tab.id, Object.assign({ t: "ftoast" }, x), { frameId: 0 }).catch(() => {});
+    if (m.t === "frameFind") return frameFind(tab, !!m.wait);
+    if (m.t === "frameRun") return frameRun(tab, m);
+    if (m.t === "frameNg") { if (inFrame) await up({ ng: 1 }); return; }
     if (m.t === "fetch") return relay(m, k.cfg);
     if (m.t === "learn") {
       let host = ""; try { host = new URL(sender.url).hostname; } catch (e) { host = ""; }
       const n = await learnAdd(plain(m.items), host); if (n) await S.set({ learned: { n, t: Date.now() } }); return;
     }
-    if (m.t === "toast") { await S.set({ toast: { tabId: tab.id, kind: String(m.kind || "ok").slice(0, 8), lines: (Array.isArray(m.lines) ? m.lines : []).slice(0, 12).map((l) => String(l).slice(0, 300)), ev: cleanEv(m.ev) } }); return; }
+    if (m.t === "toast") {
+      const x = { kind: String(m.kind || "ok").slice(0, 8), lines: (Array.isArray(m.lines) ? m.lines : []).slice(0, 12).map((l) => String(l).slice(0, 300)), ev: cleanEv(m.ev) };
+      await S.set({ toast: Object.assign({ tabId: tab.id }, x) }); if (inFrame) await up(x); return;
+    }
     if (m.t === "hop" && tab.id === k.workTabId && k.lead) { const s = siteOf(m.url); if (s && !k.lead.sites.includes(s)) { k.lead.sites.push(s); k.lead.sites = k.lead.sites.slice(-8); await S.set({ lead: k.lead }); } }
     return;
   }

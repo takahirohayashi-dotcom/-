@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "フォーム入力アシスト",
-  "version": "1.4.7",
-  "version_name": "1.4.7 E-9e44c0",
+  "version": "1.5.0",
+  "version_name": "1.5.0 E-791d9a",
   "description": "営業リストの問い合わせフォームを、作業タブ1つで次々に開いて自動入力します(送信はご自身で)。",
   "minimum_chrome_version": "116",
   "permissions": [
